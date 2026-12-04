@@ -1,0 +1,229 @@
+"""The call engine. Pure functions: data in, calls out. No network, no files.
+
+Inputs are Umbral Market API answers for one auction house:
+  items   /api/forever/v1/items    the latest hourly scan, one row per item
+  history /api/forever/v1/history  daily values per item, up to 90 days
+plus the engine's own saved state (hourly snapshots and the log of calls it made).
+Prices are copper per unit. Rules live in config.json.
+"""
+import statistics as stx
+
+DAY = 86400
+HOUR = 3600
+
+
+def med(xs):
+    xs = [x for x in xs if x]
+    return stx.median(xs) if xs else 0
+
+
+def parse_items(items):
+    """Umbral /items answer -> {id: row dict}. Random-suffix variants are skipped."""
+    F = {f: i for i, f in enumerate(items["fields"])}
+    rows = {}
+    for r in items["rows"]:
+        if r[F["bkey"]]:
+            continue
+        g = lambda k: r[F[k]] or 0
+        rows[r[F["id"]]] = dict(id=r[F["id"]], name=r[F["name"]], q=r[F["q"]], cls=r[F["cls"]], minp=g("minp"),
+                               mkt=g("mkt"), med=g("med"), qty=g("qty"), n=g("n"), chg24=r[F["chg24"]],
+                               spd=g("sold_per_day"), sr=g("sale_rate"), avg_sale=g("avg_sale"))
+    return rows
+
+
+def value_of(series, upto, avg_sale, R):
+    """Expected resale value, from daily history before day index `upto`.
+
+    Median daily market value over 7 days, pulled down to follow a falling price,
+    capped at 1.2x the 14-day median (no paying for hype) and 1.35x the region's
+    average sale price. Returns (value, 7-day median, 14-day median).
+    """
+    mk3 = med([d[1] for d in series[max(0, upto - 3):upto] if d])
+    mk7 = med([d[1] for d in series[max(0, upto - 7):upto] if d])
+    last14 = [d[1] for d in series[max(0, upto - 14):upto] if d and d[1]]
+    mk14 = med(last14)
+    if not mk7 or len(last14) < R["min_days"]:
+        return 0, mk7, mk14
+    v = min(mk7, 1.05 * mk3) if mk3 else mk7
+    if mk14:
+        v = min(v, 1.2 * mk14)
+    if avg_sale:
+        v = min(v, 1.35 * avg_sale)
+    return v, mk7, mk14
+
+
+def falling(it, series, today, hourly, now, R):
+    """Is the price still dropping?
+
+    With 24h of hourly snapshots: yes if the cheap end made a new low in the last
+    `new_low_hours` (the "wait for 12 hours with no new low" rule). Before that,
+    fall back to daily data: down 15% in 24h, or under 85% of the last 3 days.
+    """
+    if hourly:
+        w = R["new_low_hours"] * HOUR
+        recent = [m for t, m in hourly if now - w < t <= now and m]
+        before = [m for t, m in hourly if now - 2 * w < t <= now - w and m]
+        if recent and before:
+            return min(recent) < R["new_low_margin"] * min(before), "hourly"
+    prev = med([d[1] for d in series[max(0, today - 3):today] if d])
+    daily = (it["chg24"] is not None and it["chg24"] <= R["fall_24h"]) or bool(prev and it["mkt"] < R["fall_3d"] * prev)
+    return daily, "daily"
+
+
+def classify(rows, hist, hourly_of, now, R):
+    """Current calls: snipes, buys, waiting and sells."""
+    cut = R["cut"]
+    tabs = {"snipes": [], "buys": [], "waiting": [], "sells": []}
+    for iid, it in rows.items():
+        s = hist.get(iid)
+        if not s or not it["minp"]:
+            continue
+        today = len(s) - 1
+        v, mk7, mk14 = value_of(s, today, it["avg_sale"], R)
+        if not v:
+            continue
+        liquid = it["spd"] >= R["min_spd"] and it["sr"] >= R["min_sr"]
+        qs = max(1, round(min(it["spd"] * 1.5, max(1, it["qty"] * 0.15))))
+        c = dict(id=iid, name=it["name"], q=it["q"], minp=it["minp"], mkt=it["mkt"], med=it["med"], qty=it["qty"],
+                 spd=round(it["spd"], 1), sr=round(it["sr"], 2), chg24=it["chg24"], v=round(v), mk14=round(mk14), qs=qs)
+        # Snipe: a stray cheap listing, far under value and under the rest of the cheap end.
+        unit = cut * v - it["minp"]
+        if (it["minp"] <= R["snipe_disc"] * v and it["minp"] <= R["snipe_gap"] * it["mkt"] and it["spd"] >= 1
+                and unit >= R["min_unit"] and unit * qs >= R["min_call"] and unit / it["minp"] >= R["min_roi"]):
+            c.update(kind="snipe", buy=round(min(R["snipe_disc"] * v, R["snipe_gap"] * it["mkt"])), unit=round(unit),
+                     roi=round(unit / it["minp"], 3), score=unit * min(3, it["spd"]))
+            tabs["snipes"].append(c)
+            continue
+        # Buy: the whole cheap end is under value, it sells, and it is not still falling.
+        bunit = cut * v - it["mkt"]
+        if (liquid and it["mkt"] and it["mkt"] <= R["buy_mkt"] * v and bunit >= R["min_unit"]
+                and bunit * qs >= R["min_call"] and bunit / it["mkt"] >= R["min_roi"]):
+            fall, how = falling(it, s, today, hourly_of(iid), now, R)
+            c.update(kind="wait" if fall else "buy", buy=round(R["buy_mkt"] * v), unit=round(bunit),
+                     roi=round(bunit / it["mkt"], 3), score=bunit * min(qs, it["spd"]), fall=bool(fall), fall_by=how)
+            tabs["waiting" if fall else "buys"].append(c)
+            continue
+        # Sell: the cheap end is well over its 14-day value, still rising, on real volume.
+        if (liquid and mk14 and it["qty"] >= 5 and it["n"] >= 3 and (it["chg24"] or 0) > 0
+                and it["spd"] >= R["spike_min_spd"] and R["spike"] * mk14 <= it["mkt"] <= R["spike_max"] * mk14
+                and (not it["avg_sale"] or it["mkt"] <= R["spike_vs_sale"] * it["avg_sale"])):
+            c.update(kind="sell", over=round(it["mkt"] / mk14, 2), score=(it["mkt"] - mk14) * min(it["spd"], 25))
+            tabs["sells"].append(c)
+    for k in tabs:
+        tabs[k].sort(key=lambda c: -c["score"])
+        tabs[k] = tabs[k][:60]
+    return tabs
+
+
+def raid_calls(rows, hist, by_name, cfg, now, R):
+    raid_day = cfg["raid_ts"]
+    phase = "buy" if now < raid_day - 2 * DAY else "list" if now < raid_day else "sell"
+    out = []
+    for name, use in cfg["raid"]["items"]:
+        iid = by_name.get(name.lower())
+        it = rows.get(iid) if iid else None
+        if not it:
+            out.append(dict(name=name, use=use, missing=True))
+            continue
+        s = hist.get(iid) or []
+        _, _, mk14 = value_of(s, len(s) - 1, it["avg_sale"], R)
+        vals = [d[1] for d in s if d and d[1]]
+        r = it["minp"] / mk14 if mk14 and it["minp"] else 0
+        if not it["minp"]:
+            call = ("hold", "None listed right now.")
+        elif not r:
+            call = ("hold", "Not enough history yet.")
+        elif phase == "buy":
+            call = ("buy", "Near its 14-day price. Buy now, sell Dec 9 to 12.") if r <= 1.05 else \
+                   ("hold", f"{round((r - 1) * 100)}% over its 14-day price. Buy only on dips.") if r <= 1.25 else \
+                   ("sell", f"Already {round((r - 1) * 100)}% over its 14-day price. Don't chase it; sell what you hold.")
+        elif phase == "list":
+            call = ("hold", "Stop buying. List what you hold.")
+        else:
+            call = ("sell", "Raid demand is here. Sell.") if r >= 1.2 else ("hold", "Demand hasn't hit yet. Hold a few days.")
+        out.append(dict(id=iid, name=it["name"], q=it["q"], use=use, minp=it["minp"], mkt=it["mkt"], mk14=round(mk14),
+                        lo=min(vals) if vals else 0, hi=max(vals) if vals else 0, spd=round(it["spd"], 1),
+                        chg24=it["chg24"], call=call[0], text=call[1]))
+    return phase, out
+
+
+def cap_calls(rows, hist, by_name, cfg, R):
+    capmap = {int(k): v for k, v in cfg["caps"]["by_id"].items()}
+    for n, cap in cfg["caps"]["by_name"].items():
+        iid = by_name.get(n.lower())
+        if iid:
+            capmap[iid] = cap
+    out = []
+    for iid, cap in capmap.items():
+        it = rows.get(iid)
+        if not it:
+            continue
+        C = cap * 10000
+        s = hist.get(iid) or []
+        v, _, _ = value_of(s, len(s) - 1, it["avg_sale"], R)
+        under = round(min(0.6 * C, 0.75 * (v or C)))
+        if not it["minp"]:
+            call = ("hold", "None listed right now.")
+        elif it["minp"] >= 0.8 * C:
+            call = ("sell", "Near the cap. Post just under it.")
+        elif v >= 0.5 * C and it["minp"] <= under:
+            call = ("buy", "Cheap for an item that trades near its cap. Buy, then sell just under the cap.")
+        elif v < 0.5 * C:
+            call = ("hold", "Trades far under the cap, so the cap does not matter yet.")
+        else:
+            call = ("hold", "No edge right now.")
+        out.append(dict(id=iid, name=it["name"], q=it["q"], cap=cap, minp=it["minp"], mkt=it["mkt"], v=round(v),
+                        under=under, spd=round(it["spd"], 1), call=call[0], text=call[1]))
+    return out
+
+
+def backtest(rows, hist, days, R):
+    """The buy rule replayed on daily history, using only what was known each day.
+
+    Entry: that day's market value (the cheap end, so it could really be bought).
+    Exit: market value `hold_days` later, after the cut. Baseline: every liquid item-day.
+    """
+    cut, hz, nd = R["cut"], R["hold_days"], len(days)
+    bt, base = [], []
+    for iid, it in rows.items():
+        s = hist.get(iid)
+        if not s or it["spd"] < R["min_spd"] or it["sr"] < R["min_sr"]:
+            continue
+        for D in range(7, nd - 1):
+            d = s[D]
+            if not d or not d[1]:
+                continue
+            fut = s[D + hz] if D + hz < nd - 1 else None
+            if fut and fut[1]:
+                base.append(cut * fut[1] / d[1] - 1)
+            v, _, _ = value_of(s, D, it["avg_sale"], R)
+            if not v:
+                continue
+            mkt = d[1]
+            unit = cut * v - mkt
+            qs = max(1, round(min(it["spd"] * 1.5, max(1, d[3] * 0.15))))
+            if not (mkt <= R["buy_mkt"] * v and unit >= R["min_unit"] and unit * qs >= R["min_call"]
+                    and unit / mkt >= R["min_roi"]):
+                continue
+            prev = med([x[1] for x in s[max(0, D - 3):D] if x])
+            if prev and mkt < R["fall_3d"] * prev:
+                continue
+            ret = round(cut * fut[1] / mkt - 1, 3) if fut and fut[1] else None
+            bt.append(dict(id=iid, name=it["name"], q=it["q"], day=days[D], buy=mkt, exit=fut[1] if fut else None,
+                           ret=ret, res="open" if ret is None else "win" if ret > 0 else "loss"))
+    return summarize(bt, hz, base, key=lambda r: (-r["day"], -(r["ret"] or 0)))
+
+
+def summarize(rows, hz, base=None, key=None, limit=80):
+    closed = [r for r in rows if r["ret"] is not None]
+    wins = sum(1 for r in closed if r["ret"] > 0)
+    if key:
+        rows = sorted(rows, key=key)
+    out = dict(calls=len(rows), closed=len(closed), wins=wins, hold_days=hz,
+               rate=round(wins / len(closed), 3) if closed else None,
+               avg=round(stx.mean(r["ret"] for r in closed), 3) if closed else None,
+               medret=round(stx.median(r["ret"] for r in closed), 3) if closed else None, rows=rows[:limit])
+    if base is not None:
+        out.update(base_med=round(stx.median(base), 3) if base else None,
+                   base_rate=round(sum(1 for x in base if x > 0) / len(base), 3) if base else None)
+    return out

@@ -1,0 +1,56 @@
+{
+  "house": {"region": "us", "set": "A", "faction": "horde", "id": 113, "label": "PvP Horde (US)"},
+  "rules": {
+    "cut": 0.95,
+    "min_spd": 2.0,
+    "min_sr": 0.10,
+    "snipe_disc": 0.60,
+    "snipe_gap": 0.75,
+    "buy_mkt": 0.85,
+    "min_roi": 0.15,
+    "min_unit": 2000,
+    "min_call": 20000,
+    "fall_24h": -15.0,
+    "fall_3d": 0.85,
+    "new_low_hours": 12,
+    "new_low_margin": 0.97,
+    "spike": 1.30,
+    "spike_max": 2.5,
+    "spike_min_spd": 5,
+    "spike_vs_sale": 1.6,
+    "min_days": 5,
+    "hold_days": 3,
+    "call_cooldown_hours": 24,
+    "keep_hours": 72,
+    "keep_call_days": 45,
+    "snapshot_min_spd": 1.0
+  },
+  "raid": {
+    "day": "2026-12-09",
+    "items": [
+      ["Gromsblood", "Potion of Beast Slaying, 2 each"],
+      ["Plaguebloom", "Beast Slaying and flasks"],
+      ["Death Lotus", "every natural flask"],
+      ["Demonsage", "natural flasks"],
+      ["Marefoil", "natural flasks"],
+      ["Golden Sansam", "flasks, Major Healing"],
+      ["Mountain Silversage", "flasks, Major Healing"],
+      ["Dreamfoil", "flasks, Major Mana"],
+      ["Icecap", "flasks, Major Mana"],
+      ["Black Lotus", "classic flasks"],
+      ["Imbued Vial", "every new potion and flask"],
+      ["Elemental Fire", "fire resist for Onyxia"],
+      ["Tiger Meat", "new 3-meat steaks"],
+      ["Red Wolf Meat", "new 3-meat steaks"],
+      ["Stag Meat", "new 3-meat steaks"],
+      ["Turtle Meat", "new 3-meat steaks"],
+      ["Buzzard Wing", "new 3-meat steaks"]
+    ]
+  },
+  "caps": {
+    "by_name": {"Black Lotus": 50, "Arcane Crystal": 50, "Bauxite": 20, "Rosecap": 20, "Pristine Hide": 20,
+                "Pristine Leather": 5, "Frilled Lichen": 5, "Pyrite": 5},
+    "by_id": {"248822": 50, "249274": 50, "248819": 50, "248820": 50, "249426": 50, "249429": 50,
+              "249428": 20, "249399": 5, "249427": 5}
+  }
+}

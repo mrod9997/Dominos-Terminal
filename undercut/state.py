@@ -1,0 +1,118 @@
+"""What the engine remembers between hourly runs.
+
+state/snapshots.json  the last `keep_hours` of hourly scans for liquid items:
+                      {"ts": [t, ...], "items": {"id": [[minp, mkt, qty] or null, ...]}}
+state/calls.json      every snipe and buy call the engine has made, for the live track record:
+                      {"calls": [{id, name, q, kind, t, price, v}, ...]}
+
+The GitHub workflow keeps the state folder on the `data` branch (one commit, force-pushed).
+"""
+import json
+import os
+
+from .engine import DAY, HOUR, summarize
+
+
+def load_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return default
+
+
+def save_json(path, obj):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+class Snapshots:
+    def __init__(self, data):
+        self.ts = list(data.get("ts", []))
+        self.items = {int(k): v for k, v in data.get("items", {}).items()}
+
+    def has(self, t):
+        return t in self.ts
+
+    def add(self, t, rows, keep_ids, keep_hours):
+        """Append one scan. Rows for ids in keep_ids (or already tracked) are stored."""
+        if self.has(t):
+            return False
+        ids = set(keep_ids) | set(self.items)
+        n = len(self.ts)
+        self.ts.append(t)
+        for iid in ids:
+            col = self.items.setdefault(iid, [None] * n)
+            it = rows.get(iid)
+            col.append([it["minp"], it["mkt"], it["qty"]] if it and it["minp"] else None)
+        cutoff = t - keep_hours * HOUR
+        drop = sum(1 for x in self.ts if x <= cutoff)
+        if drop:
+            self.ts = self.ts[drop:]
+            for iid in list(self.items):
+                self.items[iid] = self.items[iid][drop:]
+        for iid in [i for i, col in self.items.items() if not any(col)]:
+            del self.items[iid]
+        return True
+
+    def hourly(self, iid):
+        """[(t, market value)] for one item, oldest first."""
+        col = self.items.get(iid)
+        if not col:
+            return []
+        return [(t, c[1]) for t, c in zip(self.ts, col) if c]
+
+    def mkt_at(self, iid, t):
+        """Market value at the first scan at or after t, or None."""
+        col = self.items.get(iid)
+        if not col:
+            return None
+        for x, c in zip(self.ts, col):
+            if x >= t and c:
+                return c[1]
+        return None
+
+    def dump(self):
+        return {"ts": self.ts, "items": {str(k): v for k, v in self.items.items()}}
+
+
+def log_calls(log, tabs, now, R):
+    """Add this scan's snipes and buys to the call log, once per item per cooldown."""
+    window = max(R["call_cooldown_hours"] * HOUR, R["hold_days"] * DAY)  # no repeat while a call is still open
+    recent = {c["id"] for c in log if c["t"] > now - window}
+    added = 0
+    for c in tabs["snipes"] + tabs["buys"]:
+        if c["id"] in recent:
+            continue
+        price = c["minp"] if c["kind"] == "snipe" else c["mkt"]
+        log.append(dict(id=c["id"], name=c["name"], q=c["q"], kind=c["kind"], t=now, price=price, v=c["v"]))
+        recent.add(c["id"])
+        added += 1
+    keep = now - R["keep_call_days"] * DAY
+    log[:] = [c for c in log if c["t"] >= keep]
+    return added
+
+
+def live_record(log, snaps, hist, days, rows, now, R):
+    """Score every logged call: bought at the call price, sold `hold_days` later at market value, after the cut."""
+    hz, cut = R["hold_days"], R["cut"]
+    out = []
+    for c in log:
+        t_exit = c["t"] + hz * DAY
+        exit_ = None
+        if t_exit <= now:
+            exit_ = snaps.mkt_at(c["id"], t_exit)
+            if exit_ is None and days:
+                s = hist.get(c["id"]) or []
+                di = int((t_exit - days[0]) // DAY)
+                if 0 <= di < len(s) and s[di]:
+                    exit_ = s[di][1]
+        cur = rows.get(c["id"])
+        ret = round(cut * exit_ / c["price"] - 1, 3) if exit_ and c["price"] else None
+        now_ret = round(cut * cur["mkt"] / c["price"] - 1, 3) if cur and cur["mkt"] and c["price"] else None
+        out.append(dict(c, exit=exit_, ret=ret, now_ret=now_ret,
+                        res="open" if ret is None else "win" if ret > 0 else "loss"))
+    return summarize(out, hz, key=lambda r: -r["t"])

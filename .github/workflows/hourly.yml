@@ -1,0 +1,58 @@
+name: Hourly calls
+
+on:
+  schedule:
+    - cron: "50 * * * *"   # Blizzard publishes each house about once an hour; Umbral has it by about :05
+  workflow_dispatch:        # "Run workflow" button for a manual update
+
+permissions:
+  contents: write   # push the state folder to the data branch
+  pages: write
+  id-token: write
+
+concurrency:
+  group: hourly
+  cancel-in-progress: false
+
+jobs:
+  calls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Load saved state from the data branch
+        run: |
+          mkdir -p state
+          if git ls-remote --exit-code --heads origin data >/dev/null; then
+            git fetch --depth=1 origin data
+            git archive FETCH_HEAD | tar -x -C state
+          fi
+
+      - name: Fetch the house and make the calls
+        run: python -m undercut all
+
+      - name: Save state to the data branch
+        run: |
+          cd state
+          git init -q -b data
+          git add -A
+          git -c user.name="undercut-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q --allow-empty -m "state $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

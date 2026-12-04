@@ -1,0 +1,7 @@
+# made by `python -m undercut`, never committed
+raw/
+state/
+site/data.json
+__pycache__/
+*.pyc
+.DS_Store
