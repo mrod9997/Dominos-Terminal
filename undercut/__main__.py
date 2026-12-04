@@ -132,8 +132,15 @@ def fetch_live(house):
 
 
 def fetch_umbral(house, state_dir, live):
-    """Umbral's items and history, saved to the state folder. If Umbral fails, the saved copy (needs Blizzard prices)."""
+    """Umbral's items and history, saved to the state folder. If Umbral fails, the saved copy (needs Blizzard prices).
+
+    When the saved copy already covers Blizzard's scan hour, Umbral is not asked again (one request per house per hour).
+    """
     keep = lambda f: os.path.join(state_dir, f)
+    if live:
+        items, history = state.load_json(keep("umbral_items.json"), None), state.load_json(keep("umbral_history.json"), None)
+        if items and history and items.get("ts", 0) >= live["ts"]:
+            return items, history
     try:
         items, history = fetch_house(house)
     except Exception as e:

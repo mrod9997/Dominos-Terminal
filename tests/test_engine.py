@@ -137,6 +137,9 @@ class Pipeline(unittest.TestCase):
                 self.assertEqual(items["ts"], ITEMS["ts"])
                 with self.assertRaises(OSError):
                     cli.fetch_umbral(CFG["house"], st, None)
+            # saved copy already covers Blizzard's hour: Umbral is not asked again
+            with mock.patch.object(cli, "fetch_house", side_effect=AssertionError("asked Umbral")):
+                cli.fetch_umbral(CFG["house"], st, live_from(ITEMS, ITEMS["ts"]))
 
     def test_no_blizzard_keys_means_umbral_prices(self):
         with mock.patch.dict(os.environ, {"BLIZZARD_CLIENT_ID": "", "BLIZZARD_CLIENT_SECRET": ""}):
