@@ -30,12 +30,12 @@ GitHub Actions, every hour at :50
   6. publish site/ with the new data.json        GitHub Pages
 ```
 
-- **Sources.** Prices (lowest buyout, market value, quantity) come from Blizzard's own API when the `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` repository secrets are set, computed the way Umbral defines them. Umbral Market supplies what Blizzard doesn't have: item names, TSM's sales figures and daily price history. If Blizzard fails or has no keys, prices come from Umbral. If Umbral fails, the last saved copy is used with Blizzard's prices. The site says which source each hour used.
+- **Sources.** Prices (lowest buyout, market value, quantity) come from Blizzard's own API when the `CLIENT_ID` and `CLIENT_SECRET` repository secrets are set, computed the way Umbral defines them. Umbral Market supplies what Blizzard doesn't have: item names, TSM's sales figures and daily price history. If Blizzard fails or has no keys, prices come from Umbral. If Umbral fails, the last saved copy is used with Blizzard's prices. The site says which source each hour used.
 
 - **Value** is the median of an item's daily market value (the average of the cheapest 15% of listings) over the last 7 days. It's pulled down when the price is sliding, and capped near the 14-day value and the region's average sale price so hype doesn't count.
 - **Rules** are all numbers in [`config.json`](config.json), so you can change thresholds without touching code.
 - **State** keeps the last 72 hours of scans for every item that sells, plus every snipe and buy call. It lives on the `data` branch as one commit, replaced each hour, so `main` stays clean.
-- Blizzard keys are optional. Without them it runs on Umbral Market alone, whose API is free and open. To add them, create a client at https://develop.battle.net/access/clients, then add `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` under Settings → Secrets and variables → Actions.
+- Blizzard keys are optional. Without them it runs on Umbral Market alone, whose API is free and open. To add them, create a client at https://develop.battle.net/access/clients, then add its ID and secret as `CLIENT_ID` and `CLIENT_SECRET` under Settings → Secrets and variables → Actions. Running locally, set them as `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET`.
 
 ## Run it yourself
 
