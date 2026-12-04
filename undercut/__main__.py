@@ -200,14 +200,16 @@ def fetch_sales(region, state_dir):
 def fetch_umbral(house, state_dir, live):
     """Umbral's items and history, saved to the state folder. If Umbral fails, the saved copy (needs Blizzard prices).
 
-    Umbral is not asked again when the saved copy already holds the scan for this hour (Blizzard's scan hour,
-    or the current clock hour without Blizzard), which keeps to one request per house per hour.
+    Umbral is asked at most once per clock hour (its terms), and not at all when the saved copy already holds
+    the scan for this hour (Blizzard's scan hour, or the current clock hour without Blizzard).
     """
     keep = lambda f: os.path.join(state_dir, f)
     items, history = state.load_json(keep("umbral_items.json"), None), state.load_json(keep("umbral_history.json"), None)
-    hour = live["ts"] if live else int(time.time()) // HOUR * HOUR
-    if items and history and items.get("ts", 0) >= hour:
+    this_hour = int(time.time()) // HOUR * HOUR
+    asked = state.load_json(keep("umbral_asked.json"), {}).get("t", 0)
+    if items and history and (items.get("ts", 0) >= (live["ts"] if live else this_hour) or asked >= this_hour):
         return items, history
+    state.save_json(keep("umbral_asked.json"), {"t": int(time.time())})
     try:
         items, history = fetch_house(house)
     except Exception as e:

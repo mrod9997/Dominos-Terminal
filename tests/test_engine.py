@@ -218,9 +218,12 @@ class Pipeline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as st:
             with mock.patch.object(cli, "fetch_house", return_value=(ITEMS, HIST)):
                 cli.fetch_umbral(CFG["house"], st, None)
+            next_hour = lambda: os.remove(os.path.join(st, "umbral_asked.json"))
             with mock.patch.object(cli, "fetch_house", side_effect=OSError("down")):
+                next_hour()
                 items, hist = cli.fetch_umbral(CFG["house"], st, live_from(ITEMS, ITEMS["ts"] + 3600))
                 self.assertEqual(items["ts"], ITEMS["ts"])
+                next_hour()
                 with self.assertRaises(OSError):
                     cli.fetch_umbral(CFG["house"], st, None)
             # saved copy already covers Blizzard's hour: Umbral is not asked again
@@ -234,6 +237,13 @@ class Pipeline(unittest.TestCase):
             with mock.patch.object(cli, "fetch_house", side_effect=AssertionError("asked Umbral")):
                 items, _ = cli.fetch_umbral(CFG["house"], st, None)
             self.assertEqual(items["ts"], this_hour)
+        with tempfile.TemporaryDirectory() as st:
+            # Umbral answered with last hour's scan; a newer Blizzard scan later this hour must not ask again
+            with mock.patch.object(cli, "fetch_house", return_value=(ITEMS, HIST)):
+                cli.fetch_umbral(CFG["house"], st, live_from(ITEMS, ITEMS["ts"] + 3600))
+            with mock.patch.object(cli, "fetch_house", side_effect=AssertionError("asked Umbral twice in an hour")):
+                items, _ = cli.fetch_umbral(CFG["house"], st, live_from(ITEMS, ITEMS["ts"] + 3600))
+            self.assertEqual(items["ts"], ITEMS["ts"])
 
     def test_tsm_sales_used_when_at_least_as_new(self):
         with tempfile.TemporaryDirectory() as d:
