@@ -1,7 +1,10 @@
 """What the engine remembers between hourly runs.
 
 state/snapshots.json  the last `keep_hours` of hourly scans for liquid items:
-                      {"ts": [t, ...], "items": {"id": [[minp, mkt, qty] or null, ...]}}
+                      {"ts": [t, ...], "items": {"id": [[minp, mkt, qty(, sold)] or null, ...]}}
+                      sold = units that left the house since the scan an hour before (Blizzard scans only)
+state/listings.json   this hour's Blizzard listings for those items, to count what sold by the next scan:
+                      {"ts": t, "items": {"id": {"mkt": m, "l": {auction id: [unit price, qty, about to expire]}}}}
 state/calls.json      every snipe and buy call the engine has made, for the live track record:
                       {"calls": [{id, name, q, kind, t, price, v}, ...]}
 
@@ -37,8 +40,8 @@ class Snapshots:
     def has(self, t):
         return t in self.ts
 
-    def add(self, t, rows, keep_ids, keep_hours):
-        """Append one scan. Rows for ids in keep_ids (or already tracked) are stored."""
+    def add(self, t, rows, keep_ids, keep_hours, sold_by_id=None):
+        """Append one scan. Rows for ids in keep_ids (or already tracked) are stored, with units sold if counted."""
         if self.has(t):
             return False
         ids = set(keep_ids) | set(self.items)
@@ -46,8 +49,12 @@ class Snapshots:
         self.ts.append(t)
         for iid in ids:
             col = self.items.setdefault(iid, [None] * n)
-            it = rows.get(iid)
-            col.append([it["minp"], it["mkt"], it["qty"]] if it and it["minp"] else None)
+            it = rows.get(iid) or {}
+            sold = (sold_by_id or {}).get(iid)
+            if it.get("minp"):
+                col.append([it["minp"], it["mkt"], it["qty"]] + ([sold] if sold is not None else []))
+            else:
+                col.append([0, 0, 0, sold] if sold is not None else None)
         cutoff = t - keep_hours * HOUR
         drop = sum(1 for x in self.ts if x <= cutoff)
         if drop:
@@ -74,6 +81,15 @@ class Snapshots:
             if x >= t and c:
                 return c[1]
         return None
+
+    def house_speed(self):
+        """{id: (units sold per day on this house, hours counted)} from the hours that have a sold count."""
+        out = {}
+        for iid, col in self.items.items():
+            sold = [c[3] for c in col if c and len(c) > 3]
+            if sold:
+                out[iid] = (sum(sold) / len(sold) * 24, len(sold))
+        return out
 
     def mkt_near(self, iid, t, slack):
         """Market value from the scan closest to t, if one is within `slack` seconds."""

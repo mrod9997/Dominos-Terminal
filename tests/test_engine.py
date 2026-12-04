@@ -72,9 +72,10 @@ class BlizzardPrices(unittest.TestCase):
                        dict(id=7, item=dict(id=9), unit_price=10, quantity=10)]
         p = engine.blizzard_prices(auctions, commodities)
         # item 7 units: 90, 200 x5, 300 -> 7 units; 15% = 1.05 -> 1 unit; lower median = 4th unit
-        self.assertEqual(p[7], dict(minp=90, mkt=90, med=200, qty=7, n=3))
+        self.assertEqual(p[7], dict(minp=90, mkt=90, med=200, qty=7, n=3, ladder=[[90, 1], [200, 6], [300, 7]]))
         # item 9: 20 units at 10 x10, 40 x10; 15% = 3 units; lower median = 10th unit
-        self.assertEqual(p[9], dict(minp=10, mkt=10, med=10, qty=20, n=2))
+        self.assertEqual(p[9], dict(minp=10, mkt=10, med=10, qty=20, n=2, ladder=[[10, 10], [40, 20]]))
+        self.assertEqual([engine.units_below(p[7]["ladder"], x) for x in (90, 91, 250, 1000)], [0, 1, 6, 7])
         # 15% of 10 units = 1.5 -> 2 units (half up); average 145.5 -> 145 (rounded down)
         p = engine.blizzard_prices([dict(id=i, item=dict(id=3), buyout=b, quantity=1)
                                     for i, b in enumerate([100, 191] + [500] * 8)], [])
@@ -87,6 +88,62 @@ class BlizzardPrices(unittest.TestCase):
         other = next(i for i in rows if i != COOKBOOK)
         self.assertEqual(new[other]["minp"], 0)
         self.assertEqual(new[other]["name"], rows[other]["name"])
+
+
+class Algorithm(unittest.TestCase):
+    def test_sold_units(self):
+        prev = {7: dict(mkt=100, l={"a": [90, 1, False],    # gone: sold
+                                    "b": [95, 2, True],     # gone but about to expire: not counted
+                                    "c": [500, 1, False],   # gone but far over market: a repost, not counted
+                                    "d": [100, 10, False]})}  # commodity stack down to 4: 6 sold
+        cur = {7: {"d": [100, 4, False], "e": [80, 3, False]}}
+        self.assertEqual(engine.sold_units(prev, cur, 1.2), {7: 7})
+
+    def test_house_speed_from_snapshots(self):
+        snaps = state.Snapshots({})
+        rows = {7: dict(minp=10, mkt=12, qty=5)}
+        snaps.add(0, rows, {7}, 72)  # first scan: nothing to compare yet
+        snaps.add(3600, rows, {7}, 72, {7: 2})
+        snaps.add(7200, {}, {7}, 72, {7: 4})  # sold out: still counted
+        self.assertEqual(snaps.house_speed(), {7: (72.0, 2)})
+        self.assertEqual(engine.speed(dict(id=7, spd=1.0), snaps.house_speed(), dict(R, house_min_hours=2)), (72.0, "house"))
+        self.assertEqual(engine.speed(dict(id=7, spd=1.0), snaps.house_speed(), R), (1.0, "region"))
+
+    def test_buy_skipped_when_too_much_is_listed_under_value(self):
+        rows = engine.parse_items(ITEMS)
+        hist = {int(k): v for k, v in HIST["items"].items()}
+        tabs = engine.classify(rows, hist, lambda i: [], ITEMS["ts"], R)
+        c = tabs["snipes"][0]
+        it = rows[c["id"]]
+        # a short queue keeps the call and gives days to sell; a long one drops it
+        it["ladder"] = [[it["minp"], 1], [c["v"] * 2, 2]]
+        kept = engine.classify(rows, hist, lambda i: [], ITEMS["ts"], R)["snipes"]
+        self.assertIn(c["id"], [x["id"] for x in kept])
+        self.assertIsNotNone([x for x in kept if x["id"] == c["id"]][0]["days"])
+        it["ladder"] = [[it["minp"], 1], [round(c["v"] * 0.9), 10 ** 6]]
+        dropped = engine.classify(rows, hist, lambda i: [], ITEMS["ts"], R)["snipes"]
+        self.assertNotIn(c["id"], [x["id"] for x in dropped])
+
+    def test_calls_ranked_by_gold_per_day(self):
+        rows = engine.parse_items(ITEMS)
+        hist = {int(k): v for k, v in HIST["items"].items()}
+        tabs = engine.classify(rows, hist, lambda i: [], ITEMS["ts"], R)
+        for k in ("snipes", "buys", "waiting"):
+            g = [c["gpd"] for c in tabs[k]]
+            self.assertEqual(g, sorted(g, reverse=True))
+
+    def test_tune_keeps_test_days_unseen(self):
+        rows = engine.parse_items(ITEMS)
+        hist = {int(k): v for k, v in HIST["items"].items()}
+        res = engine.tune(rows, hist, HIST["days"], R, {"buy_mkt": [0.8, 0.9], "min_roi": [0.1, 0.2]}, 0.6, 0)
+        avgs = [r["train"]["avg"] for r in res["ranked"]]
+        self.assertTrue(avgs and None not in avgs)  # combos with no training trades are left out
+        self.assertEqual(avgs, sorted(avgs, reverse=True))
+        self.assertEqual(res["current"]["params"], {"buy_mkt": R["buy_mkt"], "min_roi": R["min_roi"]})
+        nd, hz = len(HIST["days"]), R["hold_days"]
+        cut_day = max(8 + hz, int(nd * 0.6))
+        train = engine.backtest(rows, hist, HIST["days"], R, span=(7, cut_day - hz))
+        self.assertTrue(all(r["day"] < HIST["days"][cut_day - hz] for r in train["rows"]))
 
 
 def live_from(items, t, tweak=None):
@@ -117,6 +174,30 @@ class Pipeline(unittest.TestCase):
             # an older Blizzard scan loses to Umbral's
             older = run(CFG, scan_at(t0 + 3600), HIST, st, out, live_from(ITEMS, t0))
             self.assertEqual(older["prices"], "umbral")
+
+    def test_consecutive_blizzard_scans_count_sales(self):
+        with tempfile.TemporaryDirectory() as d:
+            st, out = os.path.join(d, "state"), os.path.join(d, "data.json")
+            t0 = ITEMS["ts"]
+            gromsblood = 8846
+            first = live_from(ITEMS, t0)
+            first["listings"] = {str(gromsblood): {"1": [4984, 5, False], "2": [4990, 3, False]}}
+            run(CFG, scan_at(t0), HIST, st, out, first)
+            saved = json.load(open(os.path.join(st, "listings.json")))
+            self.assertEqual(saved["ts"], t0)
+            second = live_from(ITEMS, t0 + 3600)
+            second["listings"] = {str(gromsblood): {"2": [4990, 1, False]}}  # 5 + 2 units gone
+            run(CFG, scan_at(t0), HIST, st, out, second)
+            snaps = json.load(open(os.path.join(st, "snapshots.json")))
+            col = snaps["items"][str(gromsblood)]
+            self.assertEqual(len(col[0]), 3)   # first scan: nothing to compare with
+            self.assertEqual(col[1][3], 7)
+            # a gap of more than an hour: no count
+            third = live_from(ITEMS, t0 + 3 * 3600)
+            third["listings"] = {}
+            run(CFG, scan_at(t0), HIST, st, out, third)
+            col = json.load(open(os.path.join(st, "snapshots.json")))["items"][str(gromsblood)]
+            self.assertEqual(len(col[2]), 3)
 
     def test_stale_umbral_takes_24h_change_from_own_scans(self):
         with tempfile.TemporaryDirectory() as d:

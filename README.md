@@ -13,7 +13,7 @@ Auction house calls for **WoW Forever, US PvP Horde**. Every hour it reads the w
 | Raid week | Consumable materials for the Dec 9 raids, with a call for each. |
 | Capped | Items the Mister Graphed vendor sells at a fixed price, so the cap is the ceiling. |
 | My bag | What you bought, with a sell call for each. Saved in your browser only. |
-| Track record | Every call the site has made, scored 3 days later. Plus a backtest of the buy rule. |
+| Track record | Every call the site has made, scored 3 days later, with buys and snipes scored separately. Plus a backtest of the buy rule. |
 
 Every tab has **Copy as TSM group**, so you can paste the list into a TSM Shopping scan in game.
 
@@ -33,7 +33,10 @@ GitHub Actions, every hour at :50
 - **Sources.** Prices (lowest buyout, market value, quantity) come from Blizzard's own API when the `CLIENT_ID` and `CLIENT_SECRET` repository secrets are set, computed the way Umbral defines them. Sales figures (sold per day, sale rate, average sale price) come from TradeSkillMaster's free public region file, fetched only when TSM publishes a new one (about daily). Umbral Market supplies item names and daily price history, and is the backup for prices and sales figures. If Blizzard fails or has no keys, prices come from Umbral. If Umbral or TSM fails, the last saved copy is used. The site says which source each hour used.
 
 - **Value** is the median of an item's daily market value (the average of the cheapest 15% of listings) over the last 7 days. It's pulled down when the price is sliding, and capped near the 14-day value and the region's average sale price so hype doesn't count.
-- **Rules** are all numbers in [`config.json`](config.json), so you can change thresholds without touching code.
+- **Sales speed** comes from our own hourly Blizzard scans once an item has 24 hours of them: units that leave the house between two scans count as sold, except listings about to expire and ones priced far over market (mostly sellers cancelling to repost). Until then it's TSM's region figure. The board says which.
+- **Resale check.** A snipe, buy or wait is only called if what you buy can resell within 3 days, queued behind every unit already listed under its value.
+- **Ranking.** Calls are sorted by expected gold per day: profit per unit after the 5% cut, times units, divided by days to sell. Listing deposits are left out, since they're refunded when an item sells.
+- **Rules** are all numbers in [`config.json`](config.json), so you can change thresholds without touching code. `python -m undercut tune` tries a grid of them on the earlier part of the history and checks each on the later days it never saw; it changes nothing.
 - **State** keeps the last 72 hours of scans for every item that sells, plus every snipe and buy call. It lives on the `data` branch as one commit, replaced each hour, so `main` stays clean.
 - Blizzard keys are optional. Without them it runs on Umbral Market alone, whose API is free and open. To add them, create a client at https://develop.battle.net/access/clients, then add its ID and secret as `CLIENT_ID` and `CLIENT_SECRET` under Settings → Secrets and variables → Actions. Running locally, set them as `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET`.
 
@@ -47,7 +50,7 @@ python -m http.server -d site 8000     # open http://localhost:8000
 python -m unittest discover tests      # tests
 ```
 
-`python -m undercut run` reruns the engine on the files already in `raw/` without downloading again. It prints the counts and the backtest result, which is the quickest way to see what a rule change does.
+`python -m undercut run` reruns the engine on the files already in `raw/` without downloading again. It prints the counts and the backtest result, which is the quickest way to see what a rule change does. `python -m undercut tune` reads the same files and prints how each threshold combination in `config.json`'s `tune.grid` did on training days and on held-out test days. Trust the test columns, and only when they have a real number of trades.
 
 ## Working on it
 
@@ -58,7 +61,6 @@ python -m unittest discover tests      # tests
 With Claude Code: open the repo folder and ask for what you want. `CLAUDE.md` tells it how the project fits together.
 
 Ideas:
-- Sales speed from our own hourly scans (listings that vanish between scans) instead of TSM's sold-per-day.
 - Discord alerts for new snipes (a webhook URL kept as a repository secret).
 - Crafting calls: Umbral's `/recipes` joined with prices, for what's worth crafting right now.
 - A second house: Alliance or PvE, via `config.json`.

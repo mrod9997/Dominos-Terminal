@@ -61,8 +61,65 @@ def blizzard_prices(auctions, commodities, mkt_share=0.15):
             got += take
             if got == want:
                 break
+        ladder, cum = [], 0
+        for p, q in ls:
+            cum += q
+            if ladder and ladder[-1][0] == round(p):
+                ladder[-1][1] = cum
+            elif len(ladder) < LADDER_STEPS:
+                ladder.append([round(p), cum])
         out[iid] = dict(minp=round(ls[0][0]), mkt=math.floor(spent / want), med=round(unit_at(ls, (qty - 1) // 2)),
-                        qty=qty, n=len(ls))
+                        qty=qty, n=len(ls), ladder=ladder)
+    return out
+
+
+LADDER_STEPS = 60  # cheapest price levels kept per item: enough to count the units listed under value
+
+
+def units_below(ladder, price):
+    """Units listed under `price`, from a [[price, cumulative units], ...] ladder (a lower bound past its end)."""
+    n = 0
+    for p, cum in ladder:
+        if p >= price:
+            break
+        n = cum
+    return n
+
+
+def listing_map(auctions, commodities):
+    """{id: {auction id: [unit price, quantity, about to expire]}}, the input for `sold_units` an hour later."""
+    out = {}
+    for a in auctions:
+        if a["item"].get("bonus_lists") or not a.get("buyout"):
+            continue
+        out.setdefault(a["item"]["id"], {})[str(a["id"])] = [round(a["buyout"] / a["quantity"]), a["quantity"],
+                                                             a.get("time_left") == "SHORT"]
+    for a in commodities:
+        out.setdefault(a["item"]["id"], {})[str(a["id"])] = [a["unit_price"], a["quantity"], a.get("time_left") == "SHORT"]
+    return out
+
+
+def sold_units(prev, cur, band):
+    """Units that left the house between two consecutive hourly scans, per item, counted as sold.
+
+    prev is {id: dict(mkt=market value then, l=listing map)}, cur a `listing_map`. A listing that is gone, or a
+    commodity whose quantity dropped, counts as sold, unless it was about to expire (time left SHORT) or was
+    priced over `band` x the market value then: those are mostly undercut sellers cancelling to repost.
+    """
+    out = {}
+    for iid, old in prev.items():
+        new = cur.get(iid, {})
+        cap = band * old["mkt"] if old["mkt"] else float("inf")
+        n = 0
+        for aid, (p, q, short) in old["l"].items():
+            if p > cap:
+                continue
+            left = new.get(aid)
+            if left is None:
+                n += 0 if short else q
+            elif left[1] < q:
+                n += q - left[1]
+        out[iid] = n
     return out
 
 
@@ -77,7 +134,7 @@ def unit_at(ls, k):
 
 def apply_live(rows, live):
     """Item rows with their listing prices replaced by newer ones. Items missing from `live` have none listed."""
-    none = dict(minp=0, mkt=0, med=0, qty=0, n=0)
+    none = dict(minp=0, mkt=0, med=0, qty=0, n=0, ladder=[])
     return {iid: dict(it, **live.get(iid, none)) for iid, it in rows.items()}
 
 
@@ -129,8 +186,31 @@ def falling(it, series, today, hourly, now, R):
     return daily, "daily"
 
 
-def classify(rows, hist, hourly_of, now, R):
-    """Current calls: snipes, buys, waiting and sells."""
+def speed(it, house, R):
+    """(sold per day, source): our own house's count once it has `house_min_hours` of scans, else TSM's region figure."""
+    h = house.get(it["id"]) if house else None
+    if h and h[1] >= R["house_min_hours"]:
+        return h[0], "house"
+    return it["spd"], "region"
+
+
+def days_to_sell(it, sell_at, qs, spd):
+    """Days to sell `qs` units at `sell_at`: they queue behind every unit already listed cheaper, minus the qs bought.
+
+    None without Blizzard's listings (no ladder) or without sales.
+    """
+    if not it.get("ladder") or spd <= 0:
+        return None
+    ahead = max(0, units_below(it["ladder"], sell_at) - qs)
+    return (ahead + qs) / spd
+
+
+def classify(rows, hist, hourly_of, now, R, house=None):
+    """Current calls: snipes, buys, waiting and sells.
+
+    `house` is {id: (sold per day, hours counted)} from our own scans. Snipes, buys and waits must resell within
+    `max_sell_days` and are ranked by expected gold per day: profit after the cut x units / days to sell.
+    """
     cut = R["cut"]
     tabs = {"snipes": [], "buys": [], "waiting": [], "sells": []}
     for iid, it in rows.items():
@@ -141,32 +221,49 @@ def classify(rows, hist, hourly_of, now, R):
         v, mk7, mk14 = value_of(s, today, it["avg_sale"], R)
         if not v:
             continue
-        liquid = it["spd"] >= R["min_spd"] and it["sr"] >= R["min_sr"]
-        qs = max(1, round(min(it["spd"] * 1.5, max(1, it["qty"] * 0.15))))
+        spd, src = speed(it, house, R)
+        liquid = spd >= R["min_spd"] and it["sr"] >= R["min_sr"]
+        qs = max(1, round(min(spd * 1.5, max(1, it["qty"] * 0.15))))
         c = dict(id=iid, name=it["name"], q=it["q"], minp=it["minp"], mkt=it["mkt"], med=it["med"], qty=it["qty"],
-                 spd=round(it["spd"], 1), sr=round(it["sr"], 2), chg24=it["chg24"], v=round(v), mk14=round(mk14), qs=qs)
+                 spd=round(spd, 1), spd_src=src, region_spd=round(it["spd"], 1), sr=round(it["sr"], 2),
+                 chg24=it["chg24"], v=round(v), mk14=round(mk14), qs=qs)
+
+        def flip(price):
+            """Profit per unit, days to sell, gold per day, or None if it can't resell in time."""
+            unit = cut * v - price
+            days = days_to_sell(it, v, qs, spd)
+            if days is not None and days > R["max_sell_days"]:
+                return None
+            hold = days if days is not None else qs / spd if spd else R["max_sell_days"]
+            return unit, days, unit * qs / max(1.0, hold)
+
         # Snipe: a stray cheap listing, far under value and under the rest of the cheap end.
         unit = cut * v - it["minp"]
-        if (it["minp"] <= R["snipe_disc"] * v and it["minp"] <= R["snipe_gap"] * it["mkt"] and it["spd"] >= 1
+        if (it["minp"] <= R["snipe_disc"] * v and it["minp"] <= R["snipe_gap"] * it["mkt"] and spd >= 1
                 and unit >= R["min_unit"] and unit * qs >= R["min_call"] and unit / it["minp"] >= R["min_roi"]):
-            c.update(kind="snipe", buy=round(min(R["snipe_disc"] * v, R["snipe_gap"] * it["mkt"])), unit=round(unit),
-                     roi=round(unit / it["minp"], 3), score=unit * min(3, it["spd"]))
-            tabs["snipes"].append(c)
+            f = flip(it["minp"])
+            if f:
+                c.update(kind="snipe", buy=round(min(R["snipe_disc"] * v, R["snipe_gap"] * it["mkt"])), unit=round(unit),
+                         roi=round(unit / it["minp"], 3), days=f[1] and round(f[1], 1), gpd=round(f[2]), score=f[2])
+                tabs["snipes"].append(c)
             continue
-        # Buy: the whole cheap end is under value, it sells, and it is not still falling.
+        # Buy: the whole cheap end is under value, it sells, it is not still falling, and it can resell in time.
         bunit = cut * v - it["mkt"]
         if (liquid and it["mkt"] and it["mkt"] <= R["buy_mkt"] * v and bunit >= R["min_unit"]
                 and bunit * qs >= R["min_call"] and bunit / it["mkt"] >= R["min_roi"]):
-            fall, how = falling(it, s, today, hourly_of(iid), now, R)
-            c.update(kind="wait" if fall else "buy", buy=round(R["buy_mkt"] * v), unit=round(bunit),
-                     roi=round(bunit / it["mkt"], 3), score=bunit * min(qs, it["spd"]), fall=bool(fall), fall_by=how)
-            tabs["waiting" if fall else "buys"].append(c)
+            f = flip(it["mkt"])
+            if f:
+                fall, how = falling(it, s, today, hourly_of(iid), now, R)
+                c.update(kind="wait" if fall else "buy", buy=round(R["buy_mkt"] * v), unit=round(bunit),
+                         roi=round(bunit / it["mkt"], 3), days=f[1] and round(f[1], 1), gpd=round(f[2]), score=f[2],
+                         fall=bool(fall), fall_by=how)
+                tabs["waiting" if fall else "buys"].append(c)
             continue
         # Sell: the cheap end is well over its 14-day value, still rising, on real volume.
         if (liquid and mk14 and it["qty"] >= 5 and it["n"] >= 3 and (it["chg24"] or 0) > 0
-                and it["spd"] >= R["spike_min_spd"] and R["spike"] * mk14 <= it["mkt"] <= R["spike_max"] * mk14
+                and spd >= R["spike_min_spd"] and R["spike"] * mk14 <= it["mkt"] <= R["spike_max"] * mk14
                 and (not it["avg_sale"] or it["mkt"] <= R["spike_vs_sale"] * it["avg_sale"])):
-            c.update(kind="sell", over=round(it["mkt"] / mk14, 2), score=(it["mkt"] - mk14) * min(it["spd"], 25))
+            c.update(kind="sell", over=round(it["mkt"] / mk14, 2), score=(it["mkt"] - mk14) * min(spd, 25))
             tabs["sells"].append(c)
     for k in tabs:
         tabs[k].sort(key=lambda c: -c["score"])
@@ -236,19 +333,21 @@ def cap_calls(rows, hist, by_name, cfg, R):
     return out
 
 
-def backtest(rows, hist, days, R):
+def backtest(rows, hist, days, R, span=None):
     """The buy rule replayed on daily history, using only what was known each day.
 
     Entry: that day's market value (the cheap end, so it could really be bought).
     Exit: market value `hold_days` later, after the cut. Baseline: every liquid item-day.
+    `span` = (first, last) day index of entries to replay; default all.
     """
     cut, hz, nd = R["cut"], R["hold_days"], len(days)
+    lo, hi = span or (7, nd - 1)
     bt, base = [], []
     for iid, it in rows.items():
         s = hist.get(iid)
         if not s or it["spd"] < R["min_spd"] or it["sr"] < R["min_sr"]:
             continue
-        for D in range(7, nd - 1):
+        for D in range(max(7, lo), min(hi, nd - 1)):
             d = s[D]
             if not d or not d[1]:
                 continue
@@ -271,6 +370,31 @@ def backtest(rows, hist, days, R):
             bt.append(dict(id=iid, name=it["name"], q=it["q"], day=days[D], buy=mkt, exit=fut[1] if fut else None,
                            ret=ret, res="open" if ret is None else "win" if ret > 0 else "loss"))
     return summarize(bt, hz, base, key=lambda r: (-r["day"], -(r["ret"] or 0)))
+
+
+def tune(rows, hist, days, R, grid, split=0.6, min_trades=8):
+    """Try every combination of the `grid` thresholds on the first `split` of the history, then check it on the rest.
+
+    Train trades must also exit before the test days start, so no test price leaks in. Combinations are ranked by
+    average return on the training days (with at least `min_trades` closed trades); the test columns are what a
+    reader should trust. Nothing is changed: config.json stays the user's call.
+    """
+    import itertools
+    nd, hz = len(days), R["hold_days"]
+    cut_day = max(8 + hz, int(nd * split))
+    brief = lambda b: dict(trades=b["closed"], rate=b["rate"], avg=b["avg"], medret=b["medret"])
+    out = []
+    for combo in itertools.product(*grid.values()):
+        R2 = dict(R, **dict(zip(grid, combo)))
+        train = backtest(rows, hist, days, R2, span=(7, cut_day - hz))
+        test = backtest(rows, hist, days, R2, span=(cut_day, nd - 1))
+        out.append(dict(params=dict(zip(grid, combo)), train=brief(train), test=brief(test)))
+    ok = [r for r in out if r["train"]["trades"] >= min_trades and r["train"]["avg"] is not None]
+    ok.sort(key=lambda r: -r["train"]["avg"])
+    current = dict(params={k: R[k] for k in grid}, train=brief(backtest(rows, hist, days, R, span=(7, cut_day - hz))),
+                   test=brief(backtest(rows, hist, days, R, span=(cut_day, nd - 1))))
+    return dict(days=nd, split_day=days[cut_day] if cut_day < nd else None, train_days=cut_day - hz - 7,
+                test_days=nd - 1 - cut_day, ranked=ok, current=current)
 
 
 def summarize(rows, hz, base=None, key=None, limit=80):

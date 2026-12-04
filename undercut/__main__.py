@@ -3,6 +3,7 @@
   python -m undercut all                 fetch the house, run the engine, write site/data.json
   python -m undercut fetch --raw raw     only download (raw/items.json, raw/history.json, raw/live.json)
   python -m undercut run --raw raw       only run the engine on files already downloaded
+  python -m undercut tune --raw raw      try the threshold grid in config.json on held-out history; changes nothing
 
 Options: --config config.json --state state --out site/data.json
 
@@ -69,8 +70,17 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
     watch = {by_name.get(n.lower()) for n, _ in cfg["raid"]["items"]} | {int(i) for i in cfg["caps"]["by_id"]}
     keep_ids = {i for i, it in rows.items() if it["spd"] >= R["snapshot_min_spd"]} | (watch - {None})
 
-    new_scan = snaps.add(now, rows, keep_ids, R["keep_hours"])
-    tabs = engine.classify(rows, hist, snaps.hourly, now, R)
+    # Units sold since the last hour: Blizzard listings that left the house between two consecutive scans.
+    listings = {int(k): v for k, v in (live.get("listings") or {}).items()} if source == "blizzard" else None
+    sold = None
+    if listings is not None and not snaps.has(now):
+        prev = state.load_json(os.path.join(state_dir, "listings.json"), None)
+        if prev and prev["ts"] == now - HOUR:
+            sold = engine.sold_units({int(k): v for k, v in prev["items"].items()}, listings, R["sold_price_band"])
+
+    new_scan = snaps.add(now, rows, keep_ids, R["keep_hours"], sold)
+    house = snaps.house_speed()
+    tabs = engine.classify(rows, hist, snaps.hourly, now, R, house)
     added = state.log_calls(log, tabs, now, R) if new_scan else 0
     phase, raid = engine.raid_calls(rows, hist, by_name, cfg, now, R)
     caps = engine.cap_calls(rows, hist, by_name, cfg, R)
@@ -92,6 +102,9 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
                credit="Data by Umbral Market", home="https://umbralmarket.com/forever")
     state.save_json(os.path.join(state_dir, "snapshots.json"), snaps.dump())
     state.save_json(os.path.join(state_dir, "calls.json"), {"calls": log})
+    if listings is not None and new_scan:
+        kept = {str(i): dict(mkt=rows[i]["mkt"], l=listings.get(i, {})) for i in keep_ids if i in rows}
+        state.save_json(os.path.join(state_dir, "listings.json"), dict(ts=now, items=kept))
     state.save_json(out_path, out)
     return dict(scan=now, prices=source, umbral=umbral_ts, sales=sales_source, tsm=tsm_ts, new_scan=new_scan,
                 hours=len(snaps.ts),
@@ -102,7 +115,7 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="undercut")
-    p.add_argument("cmd", choices=["all", "fetch", "run"])
+    p.add_argument("cmd", choices=["all", "fetch", "run", "tune"])
     p.add_argument("--config", default="config.json")
     p.add_argument("--raw", default="raw")
     p.add_argument("--state", default="state")
@@ -129,7 +142,29 @@ def main(argv=None):
         sales = state.load_json(raw("tsm.json"), None)
         if items is None or history is None:
             sys.exit(f"missing {a.raw}/items.json or {a.raw}/history.json")
+    if a.cmd == "tune":
+        print_tune(cfg, items, history, sales)
+        return
     print(json.dumps(run(cfg, items, history, a.state, a.out, live, sales)))
+
+
+def print_tune(cfg, items, history, sales):
+    rows = engine.parse_items(items)
+    if sales and sales["ts"] >= int(items.get("tsm_ts") or 0):
+        rows = engine.apply_sales(rows, {int(k): v for k, v in sales["items"].items()})
+    T = cfg["tune"]
+    res = engine.tune(rows, {int(k): v for k, v in history["items"].items()}, history["days"], cfg["rules"],
+                      T["grid"], T["split"], T["min_trades"])
+    day = lambda t: time.strftime("%b %d", time.gmtime(t)) if t else "?"
+    print(f"{res['days']} days of history; train on {res['train_days']} entry days, test on the "
+          f"{res['test_days']} from {day(res['split_day'])}.")
+    f = lambda b: (f"{b['trades']:>4} {('%d%%' % round(b['rate'] * 100)) if b['rate'] is not None else 'n/a':>5} "
+                   f"{('%+.1f%%' % (b['avg'] * 100)) if b['avg'] is not None else 'n/a':>7}")
+    print(f"{'':44}{'train: trades  won    avg':>26}   {'test: trades  won    avg':>26}")
+    show = lambda tag, r: print(f"{tag:6}{json.dumps(r['params']):38}{f(r['train']):>26}   {f(r['test']):>26}")
+    show("now", res["current"])
+    for i, r in enumerate(res["ranked"][:T.get("show", 8)], 1):
+        show(f"#{i}", r)
 
 
 def fetch_live(house):
@@ -143,7 +178,8 @@ def fetch_live(house):
     except Exception as e:
         print(f"Blizzard failed, prices from Umbral: {e}", file=sys.stderr)
         return None
-    return dict(ts=b["ts"], modified=b["modified"], prices=engine.blizzard_prices(b["auctions"], b["commodities"]))
+    return dict(ts=b["ts"], modified=b["modified"], prices=engine.blizzard_prices(b["auctions"], b["commodities"]),
+                listings=engine.listing_map(b["auctions"], b["commodities"]))
 
 
 def fetch_sales(region, state_dir):

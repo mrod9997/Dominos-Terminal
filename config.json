@@ -23,7 +23,20 @@
     "call_cooldown_hours": 24,
     "keep_hours": 72,
     "keep_call_days": 45,
-    "snapshot_min_spd": 1.0
+    "snapshot_min_spd": 1.0,
+    "house_min_hours": 24,
+    "max_sell_days": 3,
+    "sold_price_band": 1.2
+  },
+  "tune": {
+    "split": 0.6,
+    "min_trades": 8,
+    "show": 8,
+    "grid": {
+      "buy_mkt": [0.75, 0.8, 0.85, 0.9],
+      "min_roi": [0.1, 0.15, 0.2, 0.3],
+      "fall_3d": [0.8, 0.85, 0.9]
+    }
   },
   "raid": {
     "day": "2026-12-09",
