@@ -1,5 +1,5 @@
 {
-  "house": {"region": "us", "set": "A", "faction": "horde", "id": 113, "label": "PvP Horde (US)"},
+  "house": {"region": "us", "set": "A", "faction": "horde", "id": 113, "ruleset": 1, "label": "PvP Horde (US)"},
   "rules": {
     "cut": 0.95,
     "min_spd": 2.0,

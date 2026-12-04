@@ -3,10 +3,10 @@
 Hourly auction house calls for WoW Forever (US PvP Horde, house 113). Read README.md first.
 
 ## Layout
-- `undercut/engine.py`: pure functions, data in and calls out. No I/O. `classify` makes the four call tabs, `raid_calls` and `cap_calls` the event tabs, `backtest` replays the buy rule on daily history.
-- `undercut/state.py`: hourly snapshots (last `keep_hours`) and the call log, saved as JSON in `state/`.
-- `undercut/fetch.py`: the only code that touches the network (Umbral Market API).
-- `undercut/__main__.py`: CLI and the `run()` pipeline that writes `site/data.json`.
+- `undercut/engine.py`: pure functions, data in and calls out. No I/O. `classify` makes the four call tabs, `raid_calls` and `cap_calls` the event tabs, `backtest` replays the buy rule on daily history. `blizzard_prices` turns Blizzard listings into Umbral-style prices; `apply_live` swaps them in.
+- `undercut/state.py`: hourly snapshots (last `keep_hours`) and the call log, saved as JSON in `state/`, plus the last Umbral items and history.
+- `undercut/fetch.py`: the only code that touches the network (Blizzard Game Data API and Umbral Market API).
+- `undercut/__main__.py`: CLI and the `run()` pipeline that writes `site/data.json`. Blizzard is the price source when `BLIZZARD_CLIENT_ID`/`BLIZZARD_CLIENT_SECRET` are set and its scan is at least as new as Umbral's; Umbral fills in names, TSM sales and history, from the saved copy if it is down.
 - `site/index.html`: the whole site, one file, plain HTML/CSS/JS, no build step. It reads `data.json`.
 - `config.json`: house, every rule threshold, the raid item list and the capped items.
 - `.github/workflows/hourly.yml`: the hourly job. State lives on the `data` branch, force-pushed as one commit.

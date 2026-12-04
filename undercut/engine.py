@@ -1,11 +1,14 @@
 """The call engine. Pure functions: data in, calls out. No network, no files.
 
-Inputs are Umbral Market API answers for one auction house:
-  items   /api/forever/v1/items    the latest hourly scan, one row per item
-  history /api/forever/v1/history  daily values per item, up to 90 days
+Inputs for one auction house:
+  items    Umbral /api/forever/v1/items    one row per item: name, TSM sales, and listing prices
+  history  Umbral /api/forever/v1/history  daily values per item, up to 90 days
+  live     Blizzard's own auction listings, priced by `blizzard_prices`; when newer, these
+           replace the listing prices in `items` (see `apply_live`)
 plus the engine's own saved state (hourly snapshots and the log of calls it made).
 Prices are copper per unit. Rules live in config.json.
 """
+import math
 import statistics as stx
 
 DAY = 86400
@@ -29,6 +32,51 @@ def parse_items(items):
                                mkt=g("mkt"), med=g("med"), qty=g("qty"), n=g("n"), chg24=r[F["chg24"]],
                                spd=g("sold_per_day"), sr=g("sale_rate"), avg_sale=g("avg_sale"))
     return rows
+
+
+def blizzard_prices(auctions, commodities, mkt_share=0.15):
+    """Blizzard listings -> {id: dict(minp, mkt, med, qty, n)}, defined as Umbral defines them.
+
+    minp is the lowest buyout per unit, mkt the average of the cheapest 15% of units,
+    med the median unit price. Random-suffix variants (bonus lists) and bid-only auctions are skipped.
+    """
+    by = {}
+    for a in auctions:
+        if a["item"].get("bonus_lists") or not a.get("buyout"):
+            continue
+        by.setdefault(a["item"]["id"], []).append((a["buyout"] / a["quantity"], a["quantity"]))
+    for a in commodities:
+        by.setdefault(a["item"]["id"], []).append((a["unit_price"], a["quantity"]))
+    out = {}
+    for iid, ls in by.items():
+        ls.sort()
+        qty = sum(q for _, q in ls)
+        want = max(1, math.ceil(qty * mkt_share))
+        got = spent = 0
+        for p, q in ls:
+            take = min(q, want - got)
+            spent += p * take
+            got += take
+            if got == want:
+                break
+        mid = (unit_at(ls, (qty - 1) // 2) + unit_at(ls, qty // 2)) / 2
+        out[iid] = dict(minp=round(ls[0][0]), mkt=round(spent / want), med=round(mid), qty=qty, n=len(ls))
+    return out
+
+
+def unit_at(ls, k):
+    """Price of the k-th cheapest unit (0-based) in sorted (price, quantity) listings."""
+    for p, q in ls:
+        if k < q:
+            return p
+        k -= q
+    raise IndexError(k)
+
+
+def apply_live(rows, live):
+    """Item rows with their listing prices replaced by newer ones. Items missing from `live` have none listed."""
+    none = dict(minp=0, mkt=0, med=0, qty=0, n=0)
+    return {iid: dict(it, **live.get(iid, none)) for iid, it in rows.items()}
 
 
 def value_of(series, upto, avg_sale, R):

@@ -21,18 +21,21 @@ Every tab has **Copy as TSM group**, so you can paste the list into a TSM Shoppi
 
 ```
 GitHub Actions, every hour at :50
-  1. download the house from Umbral Market      undercut/fetch.py
-     (Blizzard's API data, refreshed hourly)
-  2. load saved state from the `data` branch     hourly snapshots + call log
-  3. make the calls                              undercut/engine.py
-  4. save state back to the `data` branch        undercut/state.py
-  5. publish site/ with the new data.json        GitHub Pages
+  1. load saved state from the `data` branch     hourly snapshots, call log, last Umbral copy
+  2. download every listing from Blizzard        undercut/fetch.py
+  3. download names, TSM sales and history       Umbral Market
+     from Umbral Market
+  4. make the calls                              undercut/engine.py
+  5. save state back to the `data` branch        undercut/state.py
+  6. publish site/ with the new data.json        GitHub Pages
 ```
+
+- **Sources.** Prices (lowest buyout, market value, quantity) come from Blizzard's own API when the `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` repository secrets are set, computed the way Umbral defines them. Umbral Market supplies what Blizzard doesn't have: item names, TSM's sales figures and daily price history. If Blizzard fails or has no keys, prices come from Umbral. If Umbral fails, the last saved copy is used with Blizzard's prices. The site says which source each hour used.
 
 - **Value** is the median of an item's daily market value (the average of the cheapest 15% of listings) over the last 7 days. It's pulled down when the price is sliding, and capped near the 14-day value and the region's average sale price so hype doesn't count.
 - **Rules** are all numbers in [`config.json`](config.json), so you can change thresholds without touching code.
 - **State** keeps the last 72 hours of scans for every item that sells, plus every snipe and buy call. It lives on the `data` branch as one commit, replaced each hour, so `main` stays clean.
-- No keys or secrets are needed. Umbral Market's API is free and open.
+- Blizzard keys are optional. Without them it runs on Umbral Market alone, whose API is free and open. To add them, create a client at https://develop.battle.net/access/clients, then add `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` under Settings → Secrets and variables → Actions.
 
 ## Run it yourself
 
@@ -62,7 +65,7 @@ Ideas:
 
 ## Data and credit
 
-Prices come from [Umbral Market](https://umbralmarket.com/forever), which reads Blizzard's official API every hour. Its sold-per-day and sale-rate figures come from TradeSkillMaster's region data. Umbral's terms, which this project keeps:
+Live listings come from Blizzard's official Game Data API. Item names, price history and sales figures come from [Umbral Market](https://umbralmarket.com/forever), which also reads Blizzard's API every hour and is the price source when Blizzard isn't available. Its sold-per-day and sale-rate figures come from TradeSkillMaster's region data. Umbral's terms, which this project keeps:
 
 - Show a visible **"Data by Umbral Market"** link wherever prices are shown.
 - Link item names to `https://umbralmarket.com/forever/item/{id}`.

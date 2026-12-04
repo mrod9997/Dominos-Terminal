@@ -75,6 +75,12 @@ class Snapshots:
                 return c[1]
         return None
 
+    def mkt_near(self, iid, t, slack):
+        """Market value from the scan closest to t, if one is within `slack` seconds."""
+        col = self.items.get(iid) or []
+        near = [(abs(x - t), c[1]) for x, c in zip(self.ts, col) if c and abs(x - t) <= slack]
+        return min(near)[1] if near else None
+
     def dump(self):
         return {"ts": self.ts, "items": {str(k): v for k, v in self.items.items()}}
 

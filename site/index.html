@@ -167,7 +167,9 @@ function render(){if(!D)return;const C=D.counts||{};
  $('#view').innerHTML=['snipes','buys','waiting','sells'].includes(tab)?board(tab):{raid:raidView,caps:capsView,bag:bagView,record:recordView}[tab]();
  const stale=Date.now()-num(D.scanned)*1000>4*HR;
  $('#msg').innerHTML=stale?`<p class="note">This scan is ${ago(num(D.scanned)*1000)}. The hourly update may have missed a run; calls can be out of date.</p>`:'';
- $('#stamp').textContent=`Rebuilt ${ago(num(D.generated)*1000)} from house ${num(D.house)} (${D.label||''}), with ${num(D.hours)} hours of saved scans.`}
+ const S=D.source||{},late=num(D.scanned)-num(S.umbral)>HR/1000;
+ $('#stamp').textContent=`Rebuilt ${ago(num(D.generated)*1000)} from house ${num(D.house)} (${D.label||''}), with ${num(D.hours)} hours of saved scans. `+
+  `Prices from ${S.prices==='blizzard'?"Blizzard's API":'Umbral Market'}; names, TSM sales and history from Umbral Market`+(late?` (saved copy, ${ago(num(S.umbral)*1000)})`:'')+'.'}
 
 async function load(){try{const r=await fetch('data.json',{cache:'no-store'});if(!r.ok)throw new Error(r.status);const first=!D;D=await r.json();if(first&&!hashTab)tab=['buys','snipes','sells','waiting'].find(k=>(D.tabs[k]||[]).length)||'buys';render()}
  catch(e){$('#view').innerHTML='<div class="empty">The latest scan could not be loaded. Try again in a minute.</div>'}}

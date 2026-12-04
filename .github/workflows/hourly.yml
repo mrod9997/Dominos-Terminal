@@ -37,6 +37,9 @@ jobs:
           fi
 
       - name: Fetch the house and make the calls
+        env:
+          BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+          BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
         run: python -m undercut all
 
       - name: Save state to the data branch

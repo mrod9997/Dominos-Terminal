@@ -7,8 +7,9 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
-from undercut import engine, state
+from undercut import __main__ as cli, engine, state
 from undercut.__main__ import load_cfg, run
 
 HERE = os.path.dirname(__file__)
@@ -57,7 +58,93 @@ class Engine(unittest.TestCase):
         self.assertEqual(how, "hourly")
 
 
+class BlizzardPrices(unittest.TestCase):
+    def test_umbral_definitions(self):
+        auctions = [
+            dict(id=1, item=dict(id=7), buyout=300, quantity=1),
+            dict(id=2, item=dict(id=7), buyout=1000, quantity=5),  # 200 each
+            dict(id=3, item=dict(id=7), buyout=90, quantity=1, ),
+            dict(id=4, item=dict(id=7, bonus_lists=[1]), buyout=10, quantity=1),  # random suffix: skipped
+            dict(id=5, item=dict(id=7), bid=5, quantity=1),  # bid only: skipped
+        ]
+        commodities = [dict(id=6, item=dict(id=9), unit_price=40, quantity=10),
+                       dict(id=7, item=dict(id=9), unit_price=10, quantity=10)]
+        p = engine.blizzard_prices(auctions, commodities)
+        # item 7 units: 90, 200 x5, 300 -> 7 units; cheapest 15% = ceil(1.05) = 2 units
+        self.assertEqual(p[7], dict(minp=90, mkt=145, med=200, qty=7, n=3))
+        # item 9: 20 units, 15% = 3 units at 10; median of 10th and 11th units = (10 + 40) / 2
+        self.assertEqual(p[9], dict(minp=10, mkt=10, med=25, qty=20, n=2))
+
+    def test_apply_live_marks_unlisted_items(self):
+        rows = engine.parse_items(ITEMS)
+        new = engine.apply_live(rows, {COOKBOOK: dict(minp=1, mkt=2, med=3, qty=4, n=5)})
+        self.assertEqual((new[COOKBOOK]["minp"], new[COOKBOOK]["n"]), (1, 5))
+        other = next(i for i in rows if i != COOKBOOK)
+        self.assertEqual(new[other]["minp"], 0)
+        self.assertEqual(new[other]["name"], rows[other]["name"])
+
+
+def live_from(items, t, tweak=None):
+    """Blizzard prices matching an Umbral scan, as fetch_live would build them."""
+    F = {f: i for i, f in enumerate(items["fields"])}
+    prices = {r[F["id"]]: {k: r[F[k]] for k in ("minp", "mkt", "med", "qty", "n")} for r in items["rows"] if not r[F["bkey"]]}
+    if tweak:
+        prices[tweak[0]].update(tweak[1])
+    return dict(ts=t, modified=t + 280, prices={str(k): v for k, v in prices.items()})
+
+
 class Pipeline(unittest.TestCase):
+    def test_blizzard_prices_win_when_newer(self):
+        with tempfile.TemporaryDirectory() as d:
+            st, out = os.path.join(d, "state"), os.path.join(d, "data.json")
+            t0 = ITEMS["ts"]
+            res = run(CFG, scan_at(t0), HIST, st, out, live_from(ITEMS, t0, (COOKBOOK, {"minp": 999})))
+            self.assertEqual(res["prices"], "blizzard")
+            self.assertEqual(res["scan"], t0)
+            data = json.load(open(out))
+            self.assertEqual(data["source"], dict(prices="blizzard", umbral=t0))
+            cookbook = [c for t in data["tabs"].values() for c in t if c["id"] == COOKBOOK]
+            self.assertTrue(cookbook)
+            self.assertTrue(all(c["minp"] == 999 for c in cookbook))
+            # same Blizzard scan again: no new snapshot
+            again = run(CFG, scan_at(t0), HIST, st, out, live_from(ITEMS, t0))
+            self.assertFalse(again["new_scan"])
+            # an older Blizzard scan loses to Umbral's
+            older = run(CFG, scan_at(t0 + 3600), HIST, st, out, live_from(ITEMS, t0))
+            self.assertEqual(older["prices"], "umbral")
+
+    def test_stale_umbral_takes_24h_change_from_own_scans(self):
+        with tempfile.TemporaryDirectory() as d:
+            st, out = os.path.join(d, "state"), os.path.join(d, "data.json")
+            t0 = ITEMS["ts"]
+            for h in range(0, 25):
+                run(CFG, scan_at(t0 + h * 3600), HIST, st, out, live_from(ITEMS, t0 + h * 3600))
+            # Umbral stuck at t0+24h; Blizzard 3 hours on, with Gromsblood (8846) market value doubled
+            gromsblood = 8846
+            mkt = live_from(ITEMS, 0)["prices"][str(gromsblood)]["mkt"]
+            live = live_from(ITEMS, t0 + 27 * 3600, (gromsblood, {"mkt": 2 * mkt}))
+            res = run(CFG, scan_at(t0 + 24 * 3600), HIST, st, out, live)
+            self.assertEqual(res["prices"], "blizzard")
+            raid = {r["name"]: r for r in json.load(open(out))["raid"]}
+            self.assertEqual(raid["Gromsblood"]["chg24"], 100.0)
+
+    def test_umbral_down_uses_saved_copy_only_with_blizzard(self):
+        with tempfile.TemporaryDirectory() as st:
+            with mock.patch.object(cli, "fetch_house", return_value=(ITEMS, HIST)):
+                cli.fetch_umbral(CFG["house"], st, None)
+            with mock.patch.object(cli, "fetch_house", side_effect=OSError("down")):
+                items, hist = cli.fetch_umbral(CFG["house"], st, live_from(ITEMS, ITEMS["ts"] + 3600))
+                self.assertEqual(items["ts"], ITEMS["ts"])
+                with self.assertRaises(OSError):
+                    cli.fetch_umbral(CFG["house"], st, None)
+
+    def test_no_blizzard_keys_means_umbral_prices(self):
+        with mock.patch.dict(os.environ, {"BLIZZARD_CLIENT_ID": "", "BLIZZARD_CLIENT_SECRET": ""}):
+            self.assertIsNone(cli.fetch_live(CFG["house"]))
+        with mock.patch.dict(os.environ, {"BLIZZARD_CLIENT_ID": "x", "BLIZZARD_CLIENT_SECRET": "y"}), \
+                mock.patch.object(cli, "fetch_blizzard", side_effect=OSError("down")):
+            self.assertIsNone(cli.fetch_live(CFG["house"]))
+
     def test_hourly_runs_keep_state_and_score_calls(self):
         with tempfile.TemporaryDirectory() as d:
             st, out = os.path.join(d, "state"), os.path.join(d, "data.json")
