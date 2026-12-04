@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -144,6 +145,14 @@ class Pipeline(unittest.TestCase):
             # saved copy already covers Blizzard's hour: Umbral is not asked again
             with mock.patch.object(cli, "fetch_house", side_effect=AssertionError("asked Umbral")):
                 cli.fetch_umbral(CFG["house"], st, live_from(ITEMS, ITEMS["ts"]))
+        with tempfile.TemporaryDirectory() as st:
+            this_hour = int(time.time()) // 3600 * 3600
+            with mock.patch.object(cli, "fetch_house", return_value=(scan_at(this_hour), HIST)):
+                cli.fetch_umbral(CFG["house"], st, None)
+            # no Blizzard, but this hour's Umbral scan is already saved: not asked again
+            with mock.patch.object(cli, "fetch_house", side_effect=AssertionError("asked Umbral")):
+                items, _ = cli.fetch_umbral(CFG["house"], st, None)
+            self.assertEqual(items["ts"], this_hour)
 
     def test_no_blizzard_keys_means_umbral_prices(self):
         with mock.patch.dict(os.environ, {"BLIZZARD_CLIENT_ID": "", "BLIZZARD_CLIENT_SECRET": ""}):

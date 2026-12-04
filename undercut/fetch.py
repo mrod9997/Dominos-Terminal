@@ -58,9 +58,14 @@ def fetch_blizzard(house, client_id, client_secret):
 
     ts is Blizzard's publish time rounded down to the hour, the same label Umbral gives that scan.
     """
-    basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
-    tok = get_json("https://oauth.battle.net/token", headers={"Authorization": f"Basic {basic}"},
-                   data=b"grant_type=client_credentials")["access_token"]
+    basic = base64.b64encode(f"{client_id.strip()}:{client_secret.strip()}".encode()).decode()
+    try:
+        tok = get_json("https://oauth.battle.net/token", headers={"Authorization": f"Basic {basic}"},
+                       data=b"grant_type=client_credentials")["access_token"]
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401):
+            raise RuntimeError(f"Blizzard rejected the client ID or secret (HTTP {e.code}); check both keys") from e
+        raise
     region = house["region"]
     url = f"https://{region}.api.blizzard.com/data/wow/ruleset/{house['ruleset']}/auctions/{house['id']}"
     q = f"?namespace=dynamic-forever-{region}&locale=en_US"
