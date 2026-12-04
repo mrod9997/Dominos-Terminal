@@ -2,7 +2,7 @@ name: Hourly calls
 
 on:
   schedule:
-    - cron: "50 * * * *"   # Blizzard publishes each house about once an hour; Umbral has it by about :05
+    - cron: "50 * * * *"   # every hour at :50. Blizzard publishes each house about once an hour; Umbral has it by about :05
   workflow_dispatch:        # "Run workflow" button for a manual update
 
 permissions:
