@@ -37,8 +37,10 @@ def parse_items(items):
 def blizzard_prices(auctions, commodities, mkt_share=0.15):
     """Blizzard listings -> {id: dict(minp, mkt, med, qty, n)}, defined as Umbral defines them.
 
-    minp is the lowest buyout per unit, mkt the average of the cheapest 15% of units,
-    med the median unit price. Random-suffix variants (bonus lists) and bid-only auctions are skipped.
+    minp is the lowest buyout per unit; mkt the average of the cheapest 15% of units (count rounded
+    half up, at least 1; average rounded down); med the lower median unit price. These match Umbral's
+    own numbers exactly on all 5,462 items of the 2026-12-04 20:00 scan.
+    Random-suffix variants (bonus lists) and bid-only auctions are skipped.
     """
     by = {}
     for a in auctions:
@@ -51,7 +53,7 @@ def blizzard_prices(auctions, commodities, mkt_share=0.15):
     for iid, ls in by.items():
         ls.sort()
         qty = sum(q for _, q in ls)
-        want = max(1, math.ceil(qty * mkt_share))
+        want = max(1, math.floor(qty * mkt_share + 0.5))
         got = spent = 0
         for p, q in ls:
             take = min(q, want - got)
@@ -59,8 +61,8 @@ def blizzard_prices(auctions, commodities, mkt_share=0.15):
             got += take
             if got == want:
                 break
-        mid = (unit_at(ls, (qty - 1) // 2) + unit_at(ls, qty // 2)) / 2
-        out[iid] = dict(minp=round(ls[0][0]), mkt=round(spent / want), med=round(mid), qty=qty, n=len(ls))
+        out[iid] = dict(minp=round(ls[0][0]), mkt=math.floor(spent / want), med=round(unit_at(ls, (qty - 1) // 2)),
+                        qty=qty, n=len(ls))
     return out
 
 

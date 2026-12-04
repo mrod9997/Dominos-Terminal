@@ -70,10 +70,14 @@ class BlizzardPrices(unittest.TestCase):
         commodities = [dict(id=6, item=dict(id=9), unit_price=40, quantity=10),
                        dict(id=7, item=dict(id=9), unit_price=10, quantity=10)]
         p = engine.blizzard_prices(auctions, commodities)
-        # item 7 units: 90, 200 x5, 300 -> 7 units; cheapest 15% = ceil(1.05) = 2 units
-        self.assertEqual(p[7], dict(minp=90, mkt=145, med=200, qty=7, n=3))
-        # item 9: 20 units, 15% = 3 units at 10; median of 10th and 11th units = (10 + 40) / 2
-        self.assertEqual(p[9], dict(minp=10, mkt=10, med=25, qty=20, n=2))
+        # item 7 units: 90, 200 x5, 300 -> 7 units; 15% = 1.05 -> 1 unit; lower median = 4th unit
+        self.assertEqual(p[7], dict(minp=90, mkt=90, med=200, qty=7, n=3))
+        # item 9: 20 units at 10 x10, 40 x10; 15% = 3 units; lower median = 10th unit
+        self.assertEqual(p[9], dict(minp=10, mkt=10, med=10, qty=20, n=2))
+        # 15% of 10 units = 1.5 -> 2 units (half up); average 145.5 -> 145 (rounded down)
+        p = engine.blizzard_prices([dict(id=i, item=dict(id=3), buyout=b, quantity=1)
+                                    for i, b in enumerate([100, 191] + [500] * 8)], [])
+        self.assertEqual(p[3]["mkt"], 145)
 
     def test_apply_live_marks_unlisted_items(self):
         rows = engine.parse_items(ITEMS)
