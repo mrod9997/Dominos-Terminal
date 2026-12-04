@@ -7,7 +7,8 @@
 Options: --config config.json --state state --out site/data.json
 
 Prices come from Blizzard when BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET are set, else from Umbral.
-Umbral's items and history are saved in the state folder, and that copy is used when Umbral is down.
+Sales figures come from TSM's public region file when it is at least as new as the copy inside Umbral's data.
+Umbral's items and history and TSM's file are saved in the state folder; those copies are used when a source is down.
 """
 import argparse
 import calendar
@@ -18,7 +19,7 @@ import time
 
 from . import engine, state
 from .engine import DAY, HOUR
-from .fetch import fetch_blizzard, fetch_house
+from .fetch import fetch_blizzard, fetch_house, fetch_tsm_region
 
 
 def load_cfg(path):
@@ -35,10 +36,18 @@ def unwrap(d):
     return d
 
 
-def run(cfg, items, history, state_dir, out_path, live=None):
-    """One hourly pass. `live` is dict(ts, prices) from Blizzard; it is used when at least as new as Umbral's scan."""
+def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
+    """One hourly pass.
+
+    `live` is dict(ts, prices) from Blizzard, used when at least as new as Umbral's scan.
+    `sales` is TSM's region file, used when at least as new as the TSM data inside Umbral's items.
+    """
     R = cfg["rules"]
     rows = engine.parse_items(items)
+    tsm_ts, sales_source = int(items.get("tsm_ts") or 0), "umbral"
+    if sales and sales["ts"] >= tsm_ts:
+        rows = engine.apply_sales(rows, {int(k): v for k, v in sales["items"].items()})
+        tsm_ts, sales_source = sales["ts"], "tsm"
     hist = {int(k): v for k, v in history["items"].items()}
     days = history["days"]
     umbral_ts = int(items.get("ts") or items.get("scanned") or time.time())
@@ -78,12 +87,13 @@ def run(cfg, items, history, state_dir, out_path, live=None):
                region=cfg["house"]["region"], days=days, hours=len(snaps.ts), rules=R, phase=phase,
                raid_day=cfg["raid_ts"], counts={k: len(v) for k, v in tabs.items()}, tabs=tabs, raid=raid, caps=caps,
                record=backtest, live=record, series=series, hourly=hourly, new_calls=added,
-               source=dict(prices=source, umbral=umbral_ts),
+               source=dict(prices=source, umbral=umbral_ts, sales=sales_source, tsm=tsm_ts),
                credit="Data by Umbral Market", home="https://umbralmarket.com/forever")
     state.save_json(os.path.join(state_dir, "snapshots.json"), snaps.dump())
     state.save_json(os.path.join(state_dir, "calls.json"), {"calls": log})
     state.save_json(out_path, out)
-    return dict(scan=now, prices=source, umbral=umbral_ts, new_scan=new_scan, hours=len(snaps.ts),
+    return dict(scan=now, prices=source, umbral=umbral_ts, sales=sales_source, tsm=tsm_ts, new_scan=new_scan,
+                hours=len(snaps.ts),
                 counts=out["counts"], new_calls=added,
                 live=dict(calls=record["calls"], closed=record["closed"], rate=record["rate"]),
                 backtest=dict(closed=backtest["closed"], rate=backtest["rate"], medret=backtest["medret"]))
@@ -101,20 +111,24 @@ def main(argv=None):
     raw = lambda f: os.path.join(a.raw, f)
     if a.cmd in ("all", "fetch"):
         live = fetch_live(cfg["house"])
+        sales = fetch_sales(cfg["house"]["region"], a.state)
         items, history = fetch_umbral(cfg["house"], a.state, live)
         state.save_json(raw("items.json"), items)
         state.save_json(raw("history.json"), history)
         if live:
             state.save_json(raw("live.json"), live)
+        if sales:
+            state.save_json(raw("tsm.json"), sales)
         if a.cmd == "fetch":
             return
     else:
         items = unwrap(state.load_json(raw("items.json"), None))
         history = unwrap(state.load_json(raw("history.json"), None))
         live = state.load_json(raw("live.json"), None)
+        sales = state.load_json(raw("tsm.json"), None)
         if items is None or history is None:
             sys.exit(f"missing {a.raw}/items.json or {a.raw}/history.json")
-    print(json.dumps(run(cfg, items, history, a.state, a.out, live)))
+    print(json.dumps(run(cfg, items, history, a.state, a.out, live, sales)))
 
 
 def fetch_live(house):
@@ -129,6 +143,21 @@ def fetch_live(house):
         print(f"Blizzard failed, prices from Umbral: {e}", file=sys.stderr)
         return None
     return dict(ts=b["ts"], modified=b["modified"], prices=engine.blizzard_prices(b["auctions"], b["commodities"]))
+
+
+def fetch_sales(region, state_dir):
+    """TSM's region file, downloaded only when TSM has published a new one; otherwise the saved copy (or None)."""
+    keep = os.path.join(state_dir, "tsm_region.json")
+    saved = state.load_json(keep, None)
+    try:
+        new = fetch_tsm_region(region, saved and saved.get("modified"))
+    except Exception as e:
+        print(f"TSM failed, sales figures from {'its saved copy' if saved else 'Umbral'}: {e}", file=sys.stderr)
+        return saved
+    if new:
+        state.save_json(keep, new)
+        return new
+    return saved
 
 
 def fetch_umbral(house, state_dir, live):

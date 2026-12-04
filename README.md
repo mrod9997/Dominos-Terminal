@@ -21,16 +21,16 @@ Every tab has **Copy as TSM group**, so you can paste the list into a TSM Shoppi
 
 ```
 GitHub Actions, every hour at :50
-  1. load saved state from the `data` branch     hourly snapshots, call log, last Umbral copy
+  1. load saved state from the `data` branch     hourly snapshots, call log, last Umbral and TSM copies
   2. download every listing from Blizzard        undercut/fetch.py
-  3. download names, TSM sales and history       Umbral Market
-     from Umbral Market
-  4. make the calls                              undercut/engine.py
-  5. save state back to the `data` branch        undercut/state.py
-  6. publish site/ with the new data.json        GitHub Pages
+  3. download TSM's region file if it changed    sales per day, sale rate, average sale
+  4. download names and history from Umbral      once per hour at most
+  5. make the calls                              undercut/engine.py
+  6. save state back to the `data` branch        undercut/state.py
+  7. publish site/ with the new data.json        GitHub Pages
 ```
 
-- **Sources.** Prices (lowest buyout, market value, quantity) come from Blizzard's own API when the `CLIENT_ID` and `CLIENT_SECRET` repository secrets are set, computed the way Umbral defines them. Umbral Market supplies what Blizzard doesn't have: item names, TSM's sales figures and daily price history. If Blizzard fails or has no keys, prices come from Umbral. If Umbral fails, the last saved copy is used with Blizzard's prices. The site says which source each hour used.
+- **Sources.** Prices (lowest buyout, market value, quantity) come from Blizzard's own API when the `CLIENT_ID` and `CLIENT_SECRET` repository secrets are set, computed the way Umbral defines them. Sales figures (sold per day, sale rate, average sale price) come from TradeSkillMaster's free public region file, fetched only when TSM publishes a new one (about daily). Umbral Market supplies item names and daily price history, and is the backup for prices and sales figures. If Blizzard fails or has no keys, prices come from Umbral. If Umbral or TSM fails, the last saved copy is used. The site says which source each hour used.
 
 - **Value** is the median of an item's daily market value (the average of the cheapest 15% of listings) over the last 7 days. It's pulled down when the price is sliding, and capped near the 14-day value and the region's average sale price so hype doesn't count.
 - **Rules** are all numbers in [`config.json`](config.json), so you can change thresholds without touching code.
@@ -65,11 +65,13 @@ Ideas:
 
 ## Data and credit
 
-Live listings come from Blizzard's official Game Data API. Item names, price history and sales figures come from [Umbral Market](https://umbralmarket.com/forever), which also reads Blizzard's API every hour and is the price source when Blizzard isn't available. Its sold-per-day and sale-rate figures come from TradeSkillMaster's region data. Umbral's terms, which this project keeps:
+Live listings come from Blizzard's official Game Data API. Sales figures come from [TradeSkillMaster's public pricing data](https://tradeskillmaster.com/public-data), credited on the site as "Pricing data from TradeSkillMaster" and downloaded at most once per update, as its terms ask. Item names and price history come from [Umbral Market](https://umbralmarket.com/forever), which also reads Blizzard's API every hour and passes on TSM's figures, and is the backup when Blizzard or TSM isn't available. Umbral's terms, which this project keeps:
 
 - Show a visible **"Data by Umbral Market"** link wherever prices are shown.
 - Link item names to `https://umbralmarket.com/forever/item/{id}`.
 - Make at most one request per house per hour, with a User-Agent that names the tool.
 - Don't sell the data or republish it as your own price feed.
+
+TradeSkillMaster's terms: credit "Pricing data from TradeSkillMaster" with a link wherever the data is shown, download each file at most once per update, and don't resell or bulk-republish the data.
 
 Undercut is a fan-made tool. It isn't made or endorsed by Blizzard, Umbral Market or TradeSkillMaster.

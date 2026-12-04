@@ -1,7 +1,12 @@
 """Downloads. The only code that touches the network.
 
 Blizzard's Game Data API (needs BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET): every listing in the house.
+TradeSkillMaster's public region file: sold per day, sale rate and average sale price, updated about daily.
 Umbral Market's free API: item names, TSM sales figures and daily price history, plus its own hourly scan.
+
+TSM terms: https://tradeskillmaster.com/public-data
+  - credit "Pricing data from TradeSkillMaster" with a link to tradeskillmaster.com (the site does)
+  - download each file at most once per update (requests are conditional, so unchanged files aren't resent)
 
 Umbral terms: https://umbralmarket.com/forever/developers#terms
   - show a visible "Data by Umbral Market" link wherever prices are shown (the site does)
@@ -9,14 +14,18 @@ Umbral terms: https://umbralmarket.com/forever/developers#terms
   - one request per house per hour is enough; name the tool in the User-Agent
 """
 import base64
+import csv
+import datetime
 import email.utils
 import gzip
+import io
 import json
 import time
 import urllib.error
 import urllib.request
 
 BASE = "https://umbralmarket.com/api/forever/v1"
+TSM = "https://public-data.tradeskillmaster.com"
 UA = "Undercut/1.0 (guild auction calls; https://github.com/mrod9997/Dominos-Terminal)"
 
 
@@ -51,6 +60,36 @@ def fetch_house(house):
     if items.get("house") not in (None, hid):
         raise SystemExit(f"Umbral returned house {items.get('house')} but config.json says {hid}")
     return items, history
+
+
+def fetch_tsm_region(region, modified=None):
+    """TSM's WoW Forever region file as dict(modified, ts, items={id: [sold_per_day, sale_rate, avg_sale]}).
+
+    Returns None when the file hasn't changed since `modified` (its Last-Modified header from the last download).
+    ts is TSM's own scan time for the data.
+    """
+    headers = {"User-Agent": UA, "Accept-Encoding": "gzip"}
+    if modified:
+        headers["If-Modified-Since"] = modified
+    req = urllib.request.Request(f"{TSM}/forever/{region}/region/items.csv", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            body = r.read()
+            if r.headers.get("Content-Encoding") == "gzip":
+                body = gzip.decompress(body)
+            modified = r.headers.get("Last-Modified")
+    except urllib.error.HTTPError as e:
+        if e.code == 304:
+            return None
+        raise
+    items, ts = {}, 0
+    for row in csv.DictReader(io.StringIO(body.decode("utf-8"))):
+        items[row["itemId"]] = [float(row["soldPerDay"] or 0), float(row["saleRate"] or 0), int(row["avgSalePrice"] or 0)]
+        if not ts and row["updatedAt"]:
+            ts = int(datetime.datetime.fromisoformat(row["updatedAt"].replace("Z", "+00:00")).timestamp())
+    if not items:
+        raise ValueError("TSM region file has no rows")
+    return dict(modified=modified, ts=ts, items=items)
 
 
 def fetch_blizzard(house, client_id, client_secret):

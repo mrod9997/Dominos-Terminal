@@ -91,7 +91,7 @@ form.add{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}form.add input{m
 </div></section>
 
 <style>footer{padding:20px max(4vw,16px) 32px;font-size:14px;color:var(--mute)}footer .wrap{display:flex;flex-wrap:wrap;gap:6px 24px}</style>
-<footer><div class="wrap"><a href="https://umbralmarket.com/forever">Data by Umbral Market</a><span>Auction data from Blizzard's API, scanned hourly. Undercut is a fan-made tool, not made or endorsed by Blizzard or Umbral Market.</span><a href="https://github.com/mrod9997/Dominos-Terminal" id="repo">Source on GitHub</a></div></footer>
+<footer><div class="wrap"><a href="https://umbralmarket.com/forever">Data by Umbral Market</a><a href="https://tradeskillmaster.com">Pricing data from TradeSkillMaster</a><span>Auction data from Blizzard's API, scanned hourly. Undercut is a fan-made tool, not made or endorsed by Blizzard, Umbral Market or TradeSkillMaster.</span><a href="https://github.com/mrod9997/Dominos-Terminal" id="repo">Source on GitHub</a></div></footer>
 
 <script>
 {
@@ -169,7 +169,8 @@ function render(){if(!D)return;const C=D.counts||{};
  $('#msg').innerHTML=stale?`<p class="note">This scan is ${ago(num(D.scanned)*1000)}. The hourly update may have missed a run; calls can be out of date.</p>`:'';
  const S=D.source||{},late=num(D.scanned)-num(S.umbral)>HR/1000;
  $('#stamp').textContent=`Rebuilt ${ago(num(D.generated)*1000)} from house ${num(D.house)} (${D.label||''}), with ${num(D.hours)} hours of saved scans. `+
-  `Prices from ${S.prices==='blizzard'?"Blizzard's API":'Umbral Market'}; names, TSM sales and history from Umbral Market`+(late?` (saved copy, ${ago(num(S.umbral)*1000)})`:'')+'.'}
+  `Prices from ${S.prices==='blizzard'?"Blizzard's API":'Umbral Market'}; sales figures from TradeSkillMaster${S.sales==='tsm'?'':' via Umbral Market'}`+
+  (S.tsm?` (${ago(num(S.tsm)*1000)})`:'')+`; names and history from Umbral Market`+(late?` (saved copy, ${ago(num(S.umbral)*1000)})`:'')+'.'}
 
 async function load(){try{const r=await fetch('data.json',{cache:'no-store'});if(!r.ok)throw new Error(r.status);const first=!D;D=await r.json();if(first&&!hashTab)tab=['buys','snipes','sells','waiting'].find(k=>(D.tabs[k]||[]).length)||'buys';render()}
  catch(e){$('#view').innerHTML='<div class="empty">The latest scan could not be loaded. Try again in a minute.</div>'}}

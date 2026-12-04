@@ -107,7 +107,7 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(res["prices"], "blizzard")
             self.assertEqual(res["scan"], t0)
             data = json.load(open(out))
-            self.assertEqual(data["source"], dict(prices="blizzard", umbral=t0))
+            self.assertEqual(data["source"], dict(prices="blizzard", umbral=t0, sales="umbral", tsm=ITEMS["tsm_ts"]))
             cookbook = [c for t in data["tabs"].values() for c in t if c["id"] == COOKBOOK]
             self.assertTrue(cookbook)
             self.assertTrue(all(c["minp"] == 999 for c in cookbook))
@@ -153,6 +153,45 @@ class Pipeline(unittest.TestCase):
             with mock.patch.object(cli, "fetch_house", side_effect=AssertionError("asked Umbral")):
                 items, _ = cli.fetch_umbral(CFG["house"], st, None)
             self.assertEqual(items["ts"], this_hour)
+
+    def test_tsm_sales_used_when_at_least_as_new(self):
+        with tempfile.TemporaryDirectory() as d:
+            st, out = os.path.join(d, "state"), os.path.join(d, "data.json")
+            sales = dict(modified="x", ts=ITEMS["tsm_ts"], items={str(COOKBOOK): [0.5, 0.01, 1]})
+            res = run(CFG, scan_at(ITEMS["ts"]), HIST, st, out, sales=sales)
+            self.assertEqual(res["sales"], "tsm")
+            # TSM says the cookbook barely sells, so it is no longer called
+            tabs = json.load(open(out))["tabs"]
+            self.assertNotIn(COOKBOOK, [c["id"] for t in tabs.values() for c in t])
+            older = dict(sales, ts=ITEMS["tsm_ts"] - 1)
+            self.assertEqual(run(CFG, scan_at(ITEMS["ts"]), HIST, st, out, sales=older)["sales"], "umbral")
+
+    def test_tsm_file_downloaded_only_when_changed(self):
+        new = dict(modified="Fri, 04 Dec 2026 08:42:54 GMT", ts=1, items={"7": [1.0, 0.5, 100]})
+        with tempfile.TemporaryDirectory() as st:
+            with mock.patch.object(cli, "fetch_tsm_region", return_value=new) as f:
+                self.assertEqual(cli.fetch_sales("us", st), new)
+                f.assert_called_with("us", None)
+            with mock.patch.object(cli, "fetch_tsm_region", return_value=None) as f:  # 304: unchanged
+                self.assertEqual(cli.fetch_sales("us", st), new)
+                f.assert_called_with("us", new["modified"])
+            with mock.patch.object(cli, "fetch_tsm_region", side_effect=OSError("down")):
+                self.assertEqual(cli.fetch_sales("us", st), new)
+
+    def test_tsm_csv_parsed(self):
+        from undercut import fetch
+        body = ("itemId,name,marketValue,historical,avgSalePrice,saleRate,soldPerDay,updatedAt\n"
+                "8846,Gromsblood,4987,5000,2599,0.702,1303.965,2026-12-03T08:17:32Z\n"
+                "7192,,100,90,,0,0,2026-12-03T08:17:32Z\n").encode()
+        resp = mock.MagicMock()
+        resp.__enter__.return_value = resp
+        resp.read.return_value = body
+        resp.headers = {"Last-Modified": "Fri, 04 Dec 2026 08:42:54 GMT"}
+        with mock.patch.object(fetch.urllib.request, "urlopen", return_value=resp):
+            got = fetch.fetch_tsm_region("us")
+        self.assertEqual(got["modified"], "Fri, 04 Dec 2026 08:42:54 GMT")
+        self.assertEqual(got["ts"], 1796285852)
+        self.assertEqual(got["items"], {"8846": [1303.965, 0.702, 2599], "7192": [0.0, 0.0, 0]})
 
     def test_no_blizzard_keys_means_umbral_prices(self):
         with mock.patch.dict(os.environ, {"BLIZZARD_CLIENT_ID": "", "BLIZZARD_CLIENT_SECRET": ""}):

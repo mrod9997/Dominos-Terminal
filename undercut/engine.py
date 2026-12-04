@@ -81,6 +81,15 @@ def apply_live(rows, live):
     return {iid: dict(it, **live.get(iid, none)) for iid, it in rows.items()}
 
 
+def apply_sales(rows, sales):
+    """Item rows with TSM's region figures ({id: [sold_per_day, sale_rate, avg_sale]}) swapped in where TSM has the item."""
+    out = {}
+    for iid, it in rows.items():
+        s = sales.get(iid)
+        out[iid] = dict(it, spd=s[0], sr=s[1], avg_sale=s[2]) if s else it
+    return out
+
+
 def value_of(series, upto, avg_sale, R):
     """Expected resale value, from daily history before day index `upto`.
 
