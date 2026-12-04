@@ -78,7 +78,7 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
     record = state.live_record(log, snaps, hist, days, rows, now, R)
 
     used = {c["id"] for t in tabs.values() for c in t} | {r["id"] for r in raid if r.get("id")} | {r["id"] for r in caps}
-    used |= {r["id"] for r in backtest["rows"]} | {r["id"] for r in record["rows"]}
+    used |= {r["id"] for r in backtest["rows"]} | {r["id"] for k in record for r in record[k]["rows"]}
     series = {i: [[d[0], d[1]] if d else None for d in (hist.get(i) or [])] for i in used}
     tab_ids = {c["id"] for t in tabs.values() for c in t}
     hourly = {i: [[t, m] for t, m in snaps.hourly(i)] for i in tab_ids}
@@ -86,7 +86,8 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
     out = dict(generated=int(time.time()), scanned=now, house=cfg["house"]["id"], label=cfg["house"]["label"],
                region=cfg["house"]["region"], days=days, hours=len(snaps.ts), rules=R, phase=phase,
                raid_day=cfg["raid_ts"], counts={k: len(v) for k, v in tabs.items()}, tabs=tabs, raid=raid, caps=caps,
-               record=backtest, live=record, series=series, hourly=hourly, new_calls=added,
+               record=backtest, live=record["buys"], live_snipes=record["snipes"], series=series, hourly=hourly,
+               new_calls=added,
                source=dict(prices=source, umbral=umbral_ts, sales=sales_source, tsm=tsm_ts),
                credit="Data by Umbral Market", home="https://umbralmarket.com/forever")
     state.save_json(os.path.join(state_dir, "snapshots.json"), snaps.dump())
@@ -95,7 +96,7 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
     return dict(scan=now, prices=source, umbral=umbral_ts, sales=sales_source, tsm=tsm_ts, new_scan=new_scan,
                 hours=len(snaps.ts),
                 counts=out["counts"], new_calls=added,
-                live=dict(calls=record["calls"], closed=record["closed"], rate=record["rate"]),
+                live={k: dict(calls=v["calls"], closed=v["closed"], rate=v["rate"]) for k, v in record.items()},
                 backtest=dict(closed=backtest["closed"], rate=backtest["rate"], medret=backtest["medret"]))
 
 

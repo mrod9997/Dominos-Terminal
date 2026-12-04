@@ -151,16 +151,20 @@ function bagView(){let paid=0,worth=0;
 function recTable(rows,live){const dd=t=>new Date(num(t)*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',hour:live?'numeric':undefined,timeZone:live?undefined:'UTC'});
  return rows.map(r=>`<tr><td class="it ${qc(r.q)}">${link(r.id,r.name)}<small>${live?(r.kind==='snipe'?'Snipe':'Buy')+' call, ':'bought '}${dd(live?r.t:r.day)}</small></td><td class="num">${coin(live?r.price:r.buy)}</td><td class="num">${r.exit?coin(r.exit):''}</td><td class="num ${num(r.ret!=null?r.ret:r.now_ret)>0?'up':'dn'}">${r.ret!=null?pct(num(r.ret)):live&&r.now_ret!=null?`<span class="mute">now ${pct(num(r.now_ret))}</span>`:''}</td><td><span class="tag ${r.res==='win'?'t-buy':r.res==='loss'?'t-sell':'t-hold'}">${r.res==='win'?'Win':r.res==='loss'?'Loss':'Open'}</span></td></tr>`).join('')}
 function stats(R,label){return `<div class="stats"><div><b>${R.rate==null?'n/a':Math.round(R.rate*100)+'%'}</b><span class="mute">of ${num(R.closed)} closed ${label} made money</span></div><div><b>${R.medret==null?'n/a':pct(R.medret)}</b><span class="mute">median return</span></div>${R.base_med!=null?`<div><b>${pct(R.base_med)}</b><span class="mute">median for any liquid item, same ${num(R.hold_days)} days</span></div>`:`<div><b>${num(R.calls)-num(R.closed)}</b><span class="mute">still open</span></div>`}</div>`}
-function recordView(){const L=D.live||{rows:[],calls:0,closed:0},B=D.record,hd=num(B.hold_days);
+function recordView(){const none={rows:[],calls:0,closed:0},L=D.live||none,S=D.live_snipes||none,B=D.record,hd=num(B.hold_days);
  const th=live=>`<thead><tr><th>Item</th><th class="num">${live?'Called at':'Bought at'}</th><th class="num">${hd} days later</th><th class="num">Return</th><th>Result</th></tr></thead>`;
- return head('Track record',`Every snipe and buy call this page has made, scored as if you bought at the call price and sold ${hd} days later at market value, after the cut.`)+stats(L,'calls')+
- (L.rows.length?`<div class="scroll"><table class="stack">${th(true)}<tbody>${recTable(L.rows,true)}</tbody></table></div>`:`<div class="empty">No calls logged yet. Each hourly scan adds its new snipes and buys here.</div>`)+
+ const section=(R,label,empty)=>stats(R,label)+(R.rows.length?`<div class="scroll"><table class="stack">${th(true)}<tbody>${recTable(R.rows,true)}</tbody></table></div>`:`<div class="empty">${empty}</div>`);
+ return head('Track record',`Every call this page has made, scored as if you bought at the call price and sold ${hd} days later at market value, after the cut. Buys and snipes are scored separately.`)+
+ `<div class="bar"><div><h2>Buy calls</h2><p>The whole cheap end was under value, so these could be bought at the call price.</p></div></div>`+
+ section(L,'buy calls','No buy calls logged yet. Each hourly scan adds its new buys here.')+
+ `<div class="bar" style="margin-top:40px"><div><h2>Snipe calls</h2><p>One cheap listing, seen at the hourly scan. Someone else may have bought it first, so these results are a best case.</p></div></div>`+
+ section(S,'snipe calls','No snipe calls logged yet.')+
  `<div class="bar" style="margin-top:40px"><div><h2>Backtest</h2><p>The buy rule replayed on every day of the house's history, using only what was known that day.</p></div></div>`+stats(B,'calls')+
  (B.rows.length?`<div class="scroll"><table class="stack">${th(false)}<tbody>${recTable(B.rows,false)}</tbody></table></div>`:'')}
 
 function render(){if(!D)return;const C=D.counts||{};
  $('#fAge').textContent=ago(num(D.scanned)*1000);$('#fCalls').textContent=String(num(C.snipes)+num(C.buys));
- const LR=D.live&&D.live.closed?D.live:D.record;$('#fRec').textContent=LR.rate==null?'n/a':Math.round(LR.rate*100)+'%';$('#fRecL').textContent=LR===D.record?'backtest wins':'live calls won';
+ const LR=D.live&&D.live.closed?D.live:D.record;$('#fRec').textContent=LR.rate==null?'n/a':Math.round(LR.rate*100)+'%';$('#fRecL').textContent=LR===D.record?'backtest wins':'buy calls won';
  const d=Math.ceil((num(D.raid_day)*1000-Date.now())/DAY);$('#fRaid').textContent=d>0?`${d} day${d>1?'s':''}`:'Open now';
  const cnt={snipes:C.snipes,buys:C.buys,waiting:C.waiting,sells:C.sells,bag:bag.length||''};
  $('#tabs').innerHTML=TABS.map(([k,l])=>`<button role="tab" id="tab-${k}" aria-selected="${tab===k}" data-tab="${k}">${l}${cnt[k]!==undefined&&cnt[k]!==''?`<i>${num(cnt[k])}</i>`:''}</button>`).join('');

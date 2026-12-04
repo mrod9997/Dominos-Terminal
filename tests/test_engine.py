@@ -215,9 +215,15 @@ class Pipeline(unittest.TestCase):
                 res = run(CFG, scan_at(t0 + h * 3600, (COOKBOOK, {"mkt": 45000, "minp": 44000})), HIST, st, out)
             self.assertEqual(res["hours"], R["keep_hours"])  # older scans pruned
             data = json.load(open(out))
-            call = [r for r in data["live"]["rows"] if r["id"] == COOKBOOK and r["kind"] == "snipe"][0]
+            call = [r for r in data["live_snipes"]["rows"] if r["id"] == COOKBOOK][0]
             self.assertEqual(call["res"], "win")
             self.assertGreater(call["ret"], 0.5)
+            # snipes are scored apart from buys
+            self.assertTrue(all(r["kind"] == "snipe" for r in data["live_snipes"]["rows"]))
+            self.assertFalse(any(r["kind"] == "snipe" for r in data["live"]["rows"]))
+            every = json.load(open(os.path.join(st, "calls.json")))["calls"]
+            self.assertEqual(data["live"]["calls"] + data["live_snipes"]["calls"], len(every))
+            self.assertEqual(data["live_snipes"]["calls"], sum(1 for c in every if c["kind"] == "snipe"))
             # logged once, then again only after the first call closed
             logged = [c for c in json.load(open(os.path.join(st, "calls.json")))["calls"] if c["id"] == COOKBOOK]
             self.assertEqual(len(logged), 2)

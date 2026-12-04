@@ -103,7 +103,11 @@ def log_calls(log, tabs, now, R):
 
 
 def live_record(log, snaps, hist, days, rows, now, R):
-    """Score every logged call: bought at the call price, sold `hold_days` later at market value, after the cut."""
+    """Score every logged call: bought at the call price, sold `hold_days` later at market value, after the cut.
+
+    Returns dict(buys=..., snipes=...), scored separately: a snipe is one listing seen at the hourly scan that
+    someone else may buy first, so its record is a best case and must not inflate the buy rule's.
+    """
     hz, cut = R["hold_days"], R["cut"]
     out = []
     for c in log:
@@ -121,4 +125,6 @@ def live_record(log, snaps, hist, days, rows, now, R):
         now_ret = round(cut * cur["mkt"] / c["price"] - 1, 3) if cur and cur["mkt"] and c["price"] else None
         out.append(dict(c, exit=exit_, ret=ret, now_ret=now_ret,
                         res="open" if ret is None else "win" if ret > 0 else "loss"))
-    return summarize(out, hz, key=lambda r: -r["t"])
+    newest = lambda r: -r["t"]
+    return dict(buys=summarize([r for r in out if r["kind"] != "snipe"], hz, key=newest),
+                snipes=summarize([r for r in out if r["kind"] == "snipe"], hz, key=newest))
