@@ -9,7 +9,7 @@ Hourly auction house calls for WoW Forever (US PvP Horde, house 113). Read READM
 - `undercut/__main__.py`: CLI and the `run()` pipeline that writes `site/data.json`. Blizzard is the price source when `BLIZZARD_CLIENT_ID`/`BLIZZARD_CLIENT_SECRET` are set and its scan is at least as new as Umbral's. TSM's region file supplies sold per day, sale rate and average sale when at least as new as the TSM data inside Umbral's items (`engine.apply_sales`). Umbral fills in names and history. Each source has a saved copy in `state/` for when it is down.
 - `site/index.html`: the whole site, one file, plain HTML/CSS/JS, no build step. It reads `data.json`.
 - `config.json`: house, every rule threshold, the raid item list and the capped items.
-- `.github/workflows/hourly.yml`: the hourly job. State lives on the `data` branch, force-pushed as one commit.
+- `.github/workflows/hourly-calls.yml`: the hourly job. State lives on the `data` branch, force-pushed as one commit. (Renamed from `hourly.yml`: GitHub never fired that file's schedule, and a new file name gets a fresh schedule registration.)
 
 ## Commands
 - `python -m undercut all`: download and run. `python -m undercut run`: rerun on `raw/` without downloading. `python -m undercut tune`: threshold grid on held-out history (reports only).
