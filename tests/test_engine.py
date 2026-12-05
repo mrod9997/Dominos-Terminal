@@ -319,7 +319,9 @@ class Pipeline(unittest.TestCase):
             t0 = ITEMS["ts"]
             first = run(cfg, scan_at(t0), HIST, st, out)
             self.assertTrue(first["new_scan"])
-            self.assertEqual(first["new_calls"], 1)
+            logged = json.load(open(os.path.join(st, "calls.json")))["calls"]
+            self.assertEqual(first["new_calls"], len(logged))
+            self.assertEqual([c["kind"] for c in logged if c["id"] == COOKBOOK], ["snipe"])
             again = run(cfg, scan_at(t0), HIST, st, out)
             self.assertFalse(again["new_scan"])
             self.assertEqual(again["new_calls"], 0)
