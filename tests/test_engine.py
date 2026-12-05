@@ -136,9 +136,15 @@ class Algorithm(unittest.TestCase):
         rows = engine.parse_items(ITEMS)
         hist = {int(k): v for k, v in HIST["items"].items()}
         res = engine.tune(rows, hist, HIST["days"], R, {"buy_mkt": [0.8, 0.9], "min_roi": [0.1, 0.2]}, 0.6, 0)
+        self.assertEqual(res["combos"], 4)
+        self.assertEqual(set(res["current"]), {"params", "train", "items", "days"})
         avgs = [r["train"]["avg"] for r in res["ranked"]]
-        self.assertTrue(avgs and None not in avgs)  # combos with no training trades are left out
+        self.assertTrue(None not in avgs)  # combos with no training trades are left out
         self.assertEqual(avgs, sorted(avgs, reverse=True))
+        # training uses only even item ids; the "items" check only odd ones
+        even = {i: it for i, it in rows.items() if i % 2 == 0}
+        bt = engine.backtest(even, hist, HIST["days"], R)
+        self.assertTrue(all(r["id"] % 2 == 0 for r in bt["rows"]))
         self.assertEqual(res["current"]["params"], {"buy_mkt": R["buy_mkt"], "min_roi": R["min_roi"]})
         nd, hz = len(HIST["days"]), R["hold_days"]
         cut_day = max(8 + hz, int(nd * 0.6))
@@ -245,6 +251,21 @@ class Pipeline(unittest.TestCase):
                 items, _ = cli.fetch_umbral(CFG["house"], st, live_from(ITEMS, ITEMS["ts"] + 3600))
             self.assertEqual(items["ts"], ITEMS["ts"])
 
+    def test_glut_holds_a_buy_in_waiting(self):
+        rows = engine.parse_items(ITEMS)
+        hist = {int(k): v for k, v in HIST["items"].items()}
+        loose = dict(R, glut=99)
+        buys = engine.classify(rows, hist, lambda i: [], ITEMS["ts"], loose)
+        c = (buys["buys"] or buys["waiting"])[0]
+        normal = engine.normal_listed(hist[c["id"]], len(hist[c["id"]]) - 1)
+        self.assertGreater(normal, 0)
+        rows[c["id"]]["qty"] = round(normal * 3)  # sellers dumping: listings triple
+        tabs = engine.classify(rows, hist, lambda i: [], ITEMS["ts"], R)
+        w = [x for x in tabs["waiting"] if x["id"] == c["id"]][0]
+        self.assertTrue(w["glut"])
+        self.assertEqual(w["listed"], [round(normal), round(normal * 3)])
+        self.assertNotIn(c["id"], [x["id"] for x in tabs["buys"]])
+
     def test_tsm_sales_used_when_at_least_as_new(self):
         with tempfile.TemporaryDirectory() as d:
             st, out = os.path.join(d, "state"), os.path.join(d, "data.json")
@@ -292,18 +313,19 @@ class Pipeline(unittest.TestCase):
             self.assertIsNone(cli.fetch_live(CFG["house"]))
 
     def test_hourly_runs_keep_state_and_score_calls(self):
+        cfg = dict(CFG, rules=dict(R, glut=99))  # this test is about logging cadence, not the listings check
         with tempfile.TemporaryDirectory() as d:
             st, out = os.path.join(d, "state"), os.path.join(d, "data.json")
             t0 = ITEMS["ts"]
-            first = run(CFG, scan_at(t0), HIST, st, out)
+            first = run(cfg, scan_at(t0), HIST, st, out)
             self.assertTrue(first["new_scan"])
             self.assertEqual(first["new_calls"], 1)
-            again = run(CFG, scan_at(t0), HIST, st, out)
+            again = run(cfg, scan_at(t0), HIST, st, out)
             self.assertFalse(again["new_scan"])
             self.assertEqual(again["new_calls"], 0)
             # 3 days of hourly scans; the cookbook's market value climbs after the call
             for h in range(1, 3 * 24 + 2):
-                res = run(CFG, scan_at(t0 + h * 3600, (COOKBOOK, {"mkt": 45000, "minp": 44000})), HIST, st, out)
+                res = run(cfg, scan_at(t0 + h * 3600, (COOKBOOK, {"mkt": 45000, "minp": 44000})), HIST, st, out)
             self.assertEqual(res["hours"], R["keep_hours"])  # older scans pruned
             data = json.load(open(out))
             call = [r for r in data["live_snipes"]["rows"] if r["id"] == COOKBOOK][0]

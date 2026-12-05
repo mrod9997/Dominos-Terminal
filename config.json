@@ -2,18 +2,19 @@
   "house": {"region": "us", "set": "A", "faction": "horde", "id": 113, "ruleset": 1, "label": "PvP Horde (US)"},
   "rules": {
     "cut": 0.95,
-    "min_spd": 2.0,
+    "min_spd": 1.0,
     "min_sr": 0.10,
     "snipe_disc": 0.60,
     "snipe_gap": 0.75,
     "buy_mkt": 0.85,
-    "min_roi": 0.15,
+    "min_roi": 0.10,
     "min_unit": 2000,
     "min_call": 20000,
     "fall_24h": -15.0,
-    "fall_3d": 0.85,
+    "fall_3d": 0.80,
     "new_low_hours": 12,
     "new_low_margin": 0.97,
+    "glut": 0.3,
     "spike": 1.30,
     "spike_max": 2.5,
     "spike_min_spd": 5,
@@ -31,11 +32,13 @@
   "tune": {
     "split": 0.6,
     "min_trades": 8,
-    "show": 8,
+    "show": 12,
     "grid": {
       "buy_mkt": [0.75, 0.8, 0.85, 0.9],
-      "min_roi": [0.1, 0.15, 0.2, 0.3],
-      "fall_3d": [0.8, 0.85, 0.9]
+      "min_roi": [0.1, 0.15, 0.2],
+      "fall_3d": [0.8, 0.85, 0.9],
+      "glut": [0.3, 0.5, 1.0, 99],
+      "min_spd": [1.0, 2.0]
     }
   },
   "raid": {

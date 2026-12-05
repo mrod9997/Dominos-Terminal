@@ -156,12 +156,19 @@ def print_tune(cfg, items, history, sales):
     res = engine.tune(rows, {int(k): v for k, v in history["items"].items()}, history["days"], cfg["rules"],
                       T["grid"], T["split"], T["min_trades"])
     day = lambda t: time.strftime("%b %d", time.gmtime(t)) if t else "?"
-    print(f"{res['days']} days of history; train on {res['train_days']} entry days, test on the "
-          f"{res['test_days']} from {day(res['split_day'])}.")
-    f = lambda b: (f"{b['trades']:>4} {('%d%%' % round(b['rate'] * 100)) if b['rate'] is not None else 'n/a':>5} "
+    print(f"{res['days']} days of history, {res['combos']} combinations. Train: even item ids, {res['train_days']} "
+          f"entry days. Held out: odd item ids on those days, and all items on the {res['test_days']} days from "
+          f"{day(res['split_day'])}.")
+    f = lambda b: (f"{b['trades']:>4} {('%d%%' % round(b['rate'] * 100)) if b['rate'] is not None else 'n/a':>4} "
                    f"{('%+.1f%%' % (b['avg'] * 100)) if b['avg'] is not None else 'n/a':>7}")
-    print(f"{'':44}{'train: trades  won    avg':>26}   {'test: trades  won    avg':>26}")
-    show = lambda tag, r: print(f"{tag:6}{json.dumps(r['params']):38}{f(r['train']):>26}   {f(r['test']):>26}")
+    keys = list(T["grid"])
+    print(f"{'':5}{'  '.join(f'{k:>8}' for k in keys)}   {'train':>17}   {'other items':>17}   {'later days':>17}")
+    print(f"{'':5}{'  '.join(' ' * 8 for _ in keys)}   {'n  won     avg':>17}   {'n  won     avg':>17}   {'n  won     avg':>17}")
+
+    def show(tag, r):
+        p = "  ".join(f"{r['params'][k]:>8}" for k in keys)
+        print(f"{tag:5}{p}   {f(r['train']):>17}   {f(r['items']):>17}   {f(r['days']):>17}")
+
     show("now", res["current"])
     for i, r in enumerate(res["ranked"][:T.get("show", 8)], 1):
         show(f"#{i}", r)

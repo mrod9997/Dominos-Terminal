@@ -186,6 +186,16 @@ def falling(it, series, today, hourly, now, R):
     return daily, "daily"
 
 
+def normal_listed(series, upto):
+    """Median units listed per day over the 7 days before day index `upto` (0 if unknown)."""
+    return med([d[3] for d in series[max(0, upto - 7):upto] if d and len(d) > 3])
+
+
+def glutted(qty, normal, R):
+    """Listings over `glut` x their normal: sellers are still dumping, so the price can fall further."""
+    return bool(normal) and qty > (1 + R["glut"]) * normal
+
+
 def speed(it, house, R):
     """(sold per day, source): our own house's count once it has `house_min_hours` of scans, else TSM's region figure."""
     h = house.get(it["id"]) if house else None
@@ -247,17 +257,23 @@ def classify(rows, hist, hourly_of, now, R, house=None):
                          roi=round(unit / it["minp"], 3), days=f[1] and round(f[1], 1), gpd=round(f[2]), score=f[2])
                 tabs["snipes"].append(c)
             continue
-        # Buy: the whole cheap end is under value, it sells, it is not still falling, and it can resell in time.
+        # Buy: the whole cheap end is under value, it sells, it can resell in time, it has gone `new_low_hours`
+        # without a new low, and listings are back near normal. Otherwise it waits.
         bunit = cut * v - it["mkt"]
         if (liquid and it["mkt"] and it["mkt"] <= R["buy_mkt"] * v and bunit >= R["min_unit"]
                 and bunit * qs >= R["min_call"] and bunit / it["mkt"] >= R["min_roi"]):
             f = flip(it["mkt"])
             if f:
-                fall, how = falling(it, s, today, hourly_of(iid), now, R)
-                c.update(kind="wait" if fall else "buy", buy=round(R["buy_mkt"] * v), unit=round(bunit),
+                hourly = hourly_of(iid)
+                fall, how = falling(it, s, today, hourly, now, R)
+                normal = normal_listed(s, today)
+                glut = glutted(it["qty"], normal, R)
+                recent = [m for t, m in hourly if now - R["new_low_hours"] * HOUR < t <= now and m]
+                c.update(kind="wait" if fall or glut else "buy", buy=round(R["buy_mkt"] * v), unit=round(bunit),
                          roi=round(bunit / it["mkt"], 3), days=f[1] and round(f[1], 1), gpd=round(f[2]), score=f[2],
-                         fall=bool(fall), fall_by=how)
-                tabs["waiting" if fall else "buys"].append(c)
+                         fall=bool(fall), fall_by=how, glut=glut, floor=round(min(recent) if recent else it["mkt"]),
+                         typ=[round(mk7), it["mkt"]], listed=[round(normal), it["qty"]])
+                tabs["waiting" if fall or glut else "buys"].append(c)
             continue
         # Sell: the cheap end is well over its 14-day value, still rising, on real volume.
         if (liquid and mk14 and it["qty"] >= 5 and it["n"] >= 3 and (it["chg24"] or 0) > 0
@@ -366,6 +382,8 @@ def backtest(rows, hist, days, R, span=None):
             prev = med([x[1] for x in s[max(0, D - 3):D] if x])
             if prev and mkt < R["fall_3d"] * prev:
                 continue
+            if len(d) > 3 and glutted(d[3], normal_listed(s, D), R):
+                continue
             ret = round(cut * fut[1] / mkt - 1, 3) if fut and fut[1] else None
             bt.append(dict(id=iid, name=it["name"], q=it["q"], day=days[D], buy=mkt, exit=fut[1] if fut else None,
                            ret=ret, res="open" if ret is None else "win" if ret > 0 else "loss"))
@@ -373,28 +391,33 @@ def backtest(rows, hist, days, R, span=None):
 
 
 def tune(rows, hist, days, R, grid, split=0.6, min_trades=8):
-    """Try every combination of the `grid` thresholds on the first `split` of the history, then check it on the rest.
+    """Try every combination of the `grid` thresholds and check each on data it was not tuned on.
 
-    Train trades must also exit before the test days start, so no test price leaks in. Combinations are ranked by
-    average return on the training days (with at least `min_trades` closed trades); the test columns are what a
-    reader should trust. Nothing is changed: config.json stays the user's call.
+    Training data is half the items (even ids) on the first `split` of the days; its trades must exit before the
+    later days start, so no later price leaks in. Two held-out checks: the other half of the items on the same
+    early days ("items"), and every item on the later days ("days"). Combinations are ranked by training average
+    return (at least `min_trades` closed trades). Trust a change only when both held-out columns agree.
+    Nothing is changed: config.json stays the user's call.
     """
     import itertools
     nd, hz = len(days), R["hold_days"]
     cut_day = max(8 + hz, int(nd * split))
+    early, late = (7, cut_day - hz), (cut_day, nd - 1)
+    half_a = {i: it for i, it in rows.items() if i % 2 == 0}
+    half_b = {i: it for i, it in rows.items() if i % 2 == 1}
     brief = lambda b: dict(trades=b["closed"], rate=b["rate"], avg=b["avg"], medret=b["medret"])
-    out = []
-    for combo in itertools.product(*grid.values()):
-        R2 = dict(R, **dict(zip(grid, combo)))
-        train = backtest(rows, hist, days, R2, span=(7, cut_day - hz))
-        test = backtest(rows, hist, days, R2, span=(cut_day, nd - 1))
-        out.append(dict(params=dict(zip(grid, combo)), train=brief(train), test=brief(test)))
+
+    def check(R2):
+        return dict(params={k: R2[k] for k in grid},
+                    train=brief(backtest(half_a, hist, days, R2, span=early)),
+                    items=brief(backtest(half_b, hist, days, R2, span=early)),
+                    days=brief(backtest(rows, hist, days, R2, span=late)))
+
+    out = [check(dict(R, **dict(zip(grid, combo)))) for combo in itertools.product(*grid.values())]
     ok = [r for r in out if r["train"]["trades"] >= min_trades and r["train"]["avg"] is not None]
     ok.sort(key=lambda r: -r["train"]["avg"])
-    current = dict(params={k: R[k] for k in grid}, train=brief(backtest(rows, hist, days, R, span=(7, cut_day - hz))),
-                   test=brief(backtest(rows, hist, days, R, span=(cut_day, nd - 1))))
     return dict(days=nd, split_day=days[cut_day] if cut_day < nd else None, train_days=cut_day - hz - 7,
-                test_days=nd - 1 - cut_day, ranked=ok, current=current)
+                test_days=nd - 1 - cut_day, combos=len(out), ranked=ok, current=check(R))
 
 
 def summarize(rows, hz, base=None, key=None, limit=80):
