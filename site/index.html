@@ -85,6 +85,7 @@ form.add{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}form.add input{m
   <div>
    <p><b class="t-sell">Sell</b>: the cheap end is 30% or more over its 14-day value and still rising, with real volume behind it. If you hold any, list now.</p>
    <p><b>Track record</b> logs every snipe and buy call the moment it is made and scores it 3 days later at market value, after the cut. Under it, a backtest replays the buy rule on the house's daily history. Waiting uses the saved hourly scans once a full day is saved: an item must go 12 hours with no new low.</p>
+   <p><b>Weekly</b> tests one fixed trade on every item: buy at the average market value on Saturday and Sunday (UTC, so Friday to Sunday evening in the US), sell at the average on the following Wednesday and Thursday, after the cut. An item qualifies when that made money in at least 4 of 5 recent weeks, including the last 2, with a typical return of 15% or more.</p>
    <p class="mute" id="stamp"></p>
   </div>
  </div>
@@ -100,7 +101,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const CUT=0.95,HR=3600e3,DAY=86400e3;
 const lsGet=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const TABS=[["snipes","Snipes"],["buys","Buys"],["waiting","Waiting"],["sells","Sells"],["raid","Raid week"],["caps","Capped"],["bag","My bag"],["record","Track record"]];
+const TABS=[["snipes","Snipes"],["buys","Buys"],["waiting","Waiting"],["sells","Sells"],["weekly","Weekly"],["raid","Raid week"],["caps","Capped"],["bag","My bag"],["record","Track record"]];
 let D=null,tab='buys',hashTab=false,bag=lsGet('undercut.bag')||[];
 
 function coin(c){if(!(c>0))return '<span class="mute">none</span>';c=Math.round(c);const g=Math.floor(c/1e4),s=Math.floor(c%1e4/100),k=c%100;
@@ -147,7 +148,22 @@ function raidView(){const days=Math.ceil((num(D.raid_day)*1000-Date.now())/DAY);
 function capsView(){const tg={buy:'t-buy',sell:'t-sell',hold:'t-hold'},lb={buy:'Buy',sell:'Sell',hold:'Hold'};
  const rows=D.caps.map(r=>`<tr><td class="it ${qc(r.q)}">${link(r.id,r.name)}<small>capped at ${num(r.cap)}g · ${sold(r.spd)}</small></td><td class="num">${coin(r.minp)}</td><td class="num">${coin(r.v)}</td><td class="t-buy">${spark(r.id)}</td><td class="call"><span class="tag ${tg[r.call]}">${lb[r.call]}</span>${esc(r.text)}</td></tr>`).join('');
  return head('Capped items','The Mister Graphed vendor sells these at a fixed price, so the cap is the ceiling. It only matters once an item trades near it.',D.caps.map(r=>r.id))+`<div class="scroll"><table class="stack"><thead><tr><th>Item</th><th class="num">Lowest</th><th class="num">Value</th><th>25 days</th><th>Call</th></tr></thead><tbody>${rows}</tbody></table></div>`}
-function findRow(id){for(const k in D.tabs)for(const c of D.tabs[k])if(c.id===id)return c;return D.raid.find(r=>r.id===id)||D.caps.find(r=>r.id===id)||null}
+function weeklyView(){const W=D.weekly;if(!W)return head('Weekly','')+'<div class="empty">No weekly data in this scan yet.</div>';
+ const when=t=>new Date(num(t)*1000).toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit'});
+ const [bs,be]=W.buy_window,[ss,se]=W.sell_window,now=Date.now()/1000;
+ const banner=W.phase==='buy'?`<b class="t-buy">Buy window is open</b> until ${when(be)}. Buy items at or under their buy price; skip any that stay above it.`:
+  W.phase==='sell'?`<b class="t-sell">Sell window is open</b> until ${when(se)}. List what you bought last weekend near its sell price.`:
+  `<b>Between windows.</b> Next buy window: ${when(bs)} to ${when(be)}. Next sell window: ${when(ss)} to ${when(se)}.`;
+ const S=W.signal||{},luck=num(S.forward)?Math.round(100*num(S.reverse)/num(S.forward)):0;
+ const call=p=>W.phase==='buy'?(p.under?`<span class="tag t-buy">Buy</span>Up to ${num(p.units)} at or under ${coin(p.buy_under)}.`:`<span class="tag t-wait">Wait</span>Above its weekend price. Buy only under ${coin(p.buy_under)}.`):
+  W.phase==='sell'?`<span class="tag t-sell">Sell</span>List near ${coin(p.sell_at)} if you bought this weekend.`:`<span class="tag t-hold">Next</span>Buy under ${coin(p.buy_under)} this weekend, sell near ${coin(p.sell_at)} midweek.`;
+ const rows=W.picks.map(p=>`<tr><td class="it ${qc(p.q)}">${link(p.id,p.name)}<small>${sold(p.spd)}</small></td><td class="num ${p.under?'up':''}">${coin(p.mkt)}</td><td class="num">${coin(p.buy_under)}</td><td class="num">${coin(p.sell_at)}</td><td class="num">${num(p.won)} of ${num(p.n)}</td><td class="num up">${pct(num(p.med))}<small class="mute" style="display:block">last 2: ${(p.rets||[]).slice(-2).map(x=>pct(num(x))).join(', ')}</small></td><td class="num">${coin(p.gold)}</td><td class="t-buy">${spark(p.id)}</td><td class="call">${call(p)}</td><td>${bagBtn({id:p.id,name:p.name,kind:'buy',mkt:p.mkt})}</td></tr>`).join('');
+ return head('Weekly cycle',`Weekend farmers flood the auction house; raiders buy after Tuesday's reset. These items have reliably been cheap in the buy window (${esc(W.buy_days.join(' and '))}, UTC) and dear in the sell window (${esc(W.sell_days.join(' and '))}, UTC). Times below are in your time zone.`,W.picks.map(p=>p.id))+
+ `<p class="note">${banner}</p>`+
+ (rows?`<div class="scroll"><table class="stack"><thead><tr><th>Item</th><th class="num">Now</th><th class="num">Buy under</th><th class="num">Sell around</th><th class="num">Weeks won</th><th class="num">Typical return</th><th class="num">Profit a week</th><th>Trail</th><th>Call</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<div class="empty">No items pass the weekly test right now.</div>')+
+ `<p class="mute" style="margin-top:16px">Signal check: ${num(S.forward)} of ${num(S.tested)} items passed this trade over the last ${num(W.weeks)} weeks, against ${num(S.reverse)} for the reverse trade (buy midweek, sell the next weekend). So roughly ${luck}% of these picks are likely luck. Buy under the price, take about a day and a half of sales, and don't chase. Profit a week assumes buying that many at the buy price.</p>`+
+ (W.avoid&&W.avoid.length?`<p class="mute">Sitting out until ${esc(W.avoid_until)}: ${esc(W.avoid_note)} ${esc(W.avoid.join(', '))}.</p>`:'')}
+function findRow(id){for(const k in D.tabs)for(const c of D.tabs[k])if(c.id===id)return c;const w=D.weekly&&D.weekly.picks.find(p=>p.id===id);if(w)return Object.assign({},w,{v:w.sell_at});return D.raid.find(r=>r.id===id)||D.caps.find(r=>r.id===id)||null}
 function bagView(){let paid=0,worth=0;
  const rows=bag.map((x,i)=>{const c=findRow(num(x.id)),cost=num(x.cost),qty=num(x.qty)||1,be=cost/CUT;let call='<span class="mute">Not in this scan\'s calls. Check its page for the current price.</span>',now=null;
   if(c&&c.minp){now=c.minp;const tgt=Math.max(1.2*be,num(c.v||c.mk14));paid+=cost*qty;worth+=CUT*now*qty;
@@ -173,9 +189,9 @@ function render(){if(!D)return;const C=D.counts||{};
  $('#fAge').textContent=ago(num(D.scanned)*1000);$('#fCalls').textContent=String(num(C.snipes)+num(C.buys));
  const LR=D.live&&D.live.closed?D.live:D.record;$('#fRec').textContent=LR.rate==null?'n/a':Math.round(LR.rate*100)+'%';$('#fRecL').textContent=LR===D.record?'backtest wins':'buy calls won';
  const d=Math.ceil((num(D.raid_day)*1000-Date.now())/DAY);$('#fRaid').textContent=d>0?`${d} day${d>1?'s':''}`:'Open now';
- const cnt={snipes:C.snipes,buys:C.buys,waiting:C.waiting,sells:C.sells,bag:bag.length||''};
+ const cnt={snipes:C.snipes,buys:C.buys,waiting:C.waiting,sells:C.sells,weekly:D.weekly?D.weekly.picks.length:'',bag:bag.length||''};
  $('#tabs').innerHTML=TABS.map(([k,l])=>`<button role="tab" id="tab-${k}" aria-selected="${tab===k}" data-tab="${k}">${l}${cnt[k]!==undefined&&cnt[k]!==''?`<i>${num(cnt[k])}</i>`:''}</button>`).join('');
- $('#view').innerHTML=['snipes','buys','waiting','sells'].includes(tab)?board(tab):{raid:raidView,caps:capsView,bag:bagView,record:recordView}[tab]();
+ $('#view').innerHTML=['snipes','buys','waiting','sells'].includes(tab)?board(tab):{weekly:weeklyView,raid:raidView,caps:capsView,bag:bagView,record:recordView}[tab]();
  const stale=Date.now()-num(D.scanned)*1000>4*HR;
  $('#msg').innerHTML=stale?`<p class="note">This scan is ${ago(num(D.scanned)*1000)}. The hourly update may have missed a run; calls can be out of date.</p>`:'';
  const S=D.source||{},late=num(D.scanned)-num(S.umbral)>HR/1000;

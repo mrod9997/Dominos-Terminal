@@ -41,6 +41,30 @@
       "min_spd": [1.0, 2.0]
     }
   },
+  "weekly": {
+    "buy_days": ["Sat", "Sun"],
+    "sell_days": ["Wed", "Thu"],
+    "weeks": 8,
+    "min_trades": 4,
+    "min_win": 0.8,
+    "min_med": 0.15,
+    "min_last": 0.10,
+    "min_spd": 2,
+    "min_sr": 0.05,
+    "min_mkt": 300,
+    "show": 40,
+    "avoid_until": "2026-12-31",
+    "avoid_note": "Recipes changed Dec 11 (fewer herbs, Crystal Vial for Imbued Vial) and herb yields doubled Dec 17, so these items' old weekly patterns no longer hold.",
+    "avoid": ["Gromsblood", "Golden Sansam", "Dreamfoil", "Mountain Silversage", "Plaguebloom", "Icecap", "Black Lotus",
+              "Demonsage", "Marefoil", "Blindweed", "Arthas' Tears", "Sungrass", "Ghost Mushroom", "Stonescale Oil",
+              "Imbued Vial", "Crystal Vial", "Flask of the Titans", "Flask of Distilled Wisdom", "Flask of Supreme Power",
+              "Flask of Chromatic Resistance", "Greater Mageblood Elixir", "Elixir of the Phalanx", "Elixir of Ferocity",
+              "Elixir of Cunning", "Elixir of the Grizzly", "Elixir of the Whale", "Elixir of Sages", "Elixir of the Owl",
+              "Elixir of Shadow Power", "Greater Arcane Elixir", "Elixir of Nature Power", "Elixir of Wicked Regeneration",
+              "Elixir of Greater Spirit", "Greater Cleric's Elixir", "Elixir of Greater Fortitude", "Major Mana Potion",
+              "Superior Mana Potion", "Mighty Rage Potion", "Major Mender's Potion", "Major Frenzy Potion",
+              "Major Spellblasting Potion"]
+  },
   "raid": {
     "day": "2026-12-09",
     "items": [

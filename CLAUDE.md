@@ -3,12 +3,12 @@
 Hourly auction house calls for WoW Forever (US PvP Horde, house 113). Read README.md first.
 
 ## Layout
-- `undercut/engine.py`: pure functions, data in and calls out. No I/O. `classify` makes the four call tabs (resale check via `days_to_sell`, ranked by gold per day), `raid_calls` and `cap_calls` the event tabs, `backtest` replays the buy rule on daily history, `tune` runs it over a threshold grid with held-out test days. `blizzard_prices` turns Blizzard listings into Umbral-style prices plus a price ladder; `apply_live` swaps them in. `sold_units` counts what sold between two hourly listing maps.
+- `undercut/engine.py`: pure functions, data in and calls out. No I/O. `classify` makes the four call tabs (resale check via `days_to_sell`, ranked by gold per day), `raid_calls` and `cap_calls` the event tabs, `backtest` replays the buy rule on daily history, `weekly_cycles` finds items that are reliably cheap in the weekend buy window and dear in the midweek sell window (one fixed trade for every item, with the reverse trade as a control), `tune` runs it over a threshold grid with held-out test days. `blizzard_prices` turns Blizzard listings into Umbral-style prices plus a price ladder; `apply_live` swaps them in. `sold_units` counts what sold between two hourly listing maps.
 - `undercut/state.py`: hourly snapshots (last `keep_hours`, with units sold per hour), last hour's listings, the call log (buys and snipes scored separately), saved as JSON in `state/`, plus the last Umbral items and history and TSM file.
 - `undercut/fetch.py`: the only code that touches the network (Blizzard Game Data API, TSM public region file, Umbral Market API).
 - `undercut/__main__.py`: CLI and the `run()` pipeline that writes `site/data.json`. Blizzard is the price source when `BLIZZARD_CLIENT_ID`/`BLIZZARD_CLIENT_SECRET` are set and its scan is at least as new as Umbral's. TSM's region file supplies sold per day, sale rate and average sale when at least as new as the TSM data inside Umbral's items (`engine.apply_sales`). Umbral fills in names and history. Each source has a saved copy in `state/` for when it is down.
 - `site/index.html`: the whole site, one file, plain HTML/CSS/JS, no build step. It reads `data.json`.
-- `config.json`: house, every rule threshold, the raid item list and the capped items.
+- `config.json`: house, every rule threshold, the weekly windows and the items it sits out (`weekly.avoid`, until `weekly.avoid_until`), the raid item list and the capped items.
 - `.github/workflows/hourly-calls.yml`: the hourly job. State lives on the `data` branch, force-pushed as one commit. (Renamed from `hourly.yml`: GitHub never fired that file's schedule, and a new file name gets a fresh schedule registration.)
 
 ## Commands
