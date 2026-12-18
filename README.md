@@ -10,6 +10,7 @@ Auction house calls for **WoW Forever, US PvP Horde**. Every hour it reads the w
 | Buys | The whole cheap end is under value, the item sells at least once a day, it has stopped falling, and listings are back near normal. |
 | Waiting | Cheap, but still dropping or sellers are still dumping. Turns into a buy after 12 hours with no new low and listings back within 30% of their 7-day normal. |
 | Sells | Running well over its normal price on real volume. Sell into it if you hold any. |
+| Weekly | Items that are reliably cheap on the weekend and dear midweek: buy price, sell price, and how many recent weeks it worked. |
 | Raid week | Consumable materials for the Dec 9 raids, with a call for each. |
 | Capped | Items the Mister Graphed vendor sells at a fixed price, so the cap is the ceiling. |
 | My bag | What you bought, with a sell call for each. Saved in your browser only. |

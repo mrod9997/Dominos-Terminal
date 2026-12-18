@@ -433,3 +433,97 @@ def summarize(rows, hz, base=None, key=None, limit=80):
         out.update(base_med=round(stx.median(base), 3) if base else None,
                    base_rate=round(sum(1 for x in base if x > 0) / len(base), 3) if base else None)
     return out
+
+
+# Weekly cycle -----------------------------------------------------------------------------------
+# Daily history is in UTC days. A UTC day runs 7 pm to 7 pm US Eastern (8 pm in summer), so the
+# default Sat+Sun buy window is Friday evening to Sunday evening Eastern, and Wed+Thu sell is
+# Tuesday evening (raid reset) to Thursday evening.
+
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def weekday(ts):
+    """UTC weekday of a unix time, Monday = 0. 1970-01-01 was a Thursday."""
+    return (int(ts) // DAY + 3) % 7
+
+
+def weekly_trades(series, days, buy_wd, sell_wd, cut, start, upto):
+    """One trade per week: buy at the average market value on the buy days, sell at the average
+    market value on the next run of sell days, after the cut. Only complete days before `upto`."""
+    out = []
+    nb, ns = len(buy_wd), len(sell_wd)
+    for k in range(start, upto):
+        if weekday(days[k]) != buy_wd[0] or k + nb > upto:
+            continue
+        b = [series[k + j][1] for j in range(nb) if k + j < len(series) and series[k + j] and series[k + j][1]]
+        s_idx = [j for j in range(k + nb, min(upto, k + nb + 7)) if weekday(days[j]) in sell_wd][:ns]
+        s = [series[j][1] for j in s_idx if j < len(series) and series[j] and series[j][1]]
+        if len(b) == nb and len(s_idx) == ns and len(s) == ns:
+            out.append((days[k], cut * (sum(s) / ns) / (sum(b) / nb) - 1, list(range(k, k + nb)), s_idx))
+    return out
+
+
+def window(now, wds):
+    """(start, end) of the current window of weekdays `wds` if open now, else of the next one."""
+    day0 = int(now) // DAY * DAY
+    wd = weekday(now)
+    if wd in wds:
+        start = day0 - wds.index(wd) * DAY
+    else:
+        start = next(day0 + k * DAY for k in range(1, 8) if weekday(day0 + k * DAY) == wds[0])
+    return start, start + len(wds) * DAY
+
+
+def weekly_cycles(rows, hist, days, now, R, W, avoid_names=()):
+    """Items that reliably get cheap in the buy window and dear in the sell window.
+
+    Tested the same way for every item, with no searching for each item's best days (that finds
+    as many patterns on fake 6- and 8-day cycles as on the real week). The reverse trade, buying
+    in the sell window and selling in the next buy window, is counted as a control: the gap between
+    the two counts is how much of the pattern is real.
+    """
+    cut = R["cut"]
+    buy_wd = [WEEKDAYS.index(d) for d in W["buy_days"]]
+    sell_wd = [WEEKDAYS.index(d) for d in W["sell_days"]]
+    upto = len(days) - 1 if days and int(now) < days[-1] + DAY else len(days)   # skip today's partial day
+    start = max(0, upto - W["weeks"] * 7 - 7)
+    avoid = {n.lower() for n in avoid_names}
+
+    def ok(rets):
+        return (len(rets) >= W["min_trades"] and sum(1 for x in rets if x > 0) / len(rets) >= W["min_win"]
+                and stx.median(rets) >= W["min_med"] and min(rets[-2:]) >= W["min_last"])
+
+    picks, paused, fwd, rev, tested = [], [], 0, 0, 0
+    for iid, it in rows.items():
+        s = hist.get(iid)
+        if not s or it["spd"] < W["min_spd"] or it["sr"] < W["min_sr"] or it["mkt"] < W["min_mkt"]:
+            continue
+        t = weekly_trades(s, days, buy_wd, sell_wd, cut, start, upto)
+        rets = [x for _, x, _, _ in t]
+        if len(rets) < W["min_trades"]:
+            continue
+        tested += 1
+        back = [x for _, x, _, _ in weekly_trades(s, days, sell_wd, buy_wd, cut, start, upto)]
+        rev += ok(back) if len(back) >= W["min_trades"] else 0
+        if not ok(rets):
+            continue
+        fwd += 1
+        last_buy = [s[j][1] for _, _, bi, _ in t[-2:] for j in bi]     # the last two weekends
+        last_sell = [s[j][1] for _, _, _, si in t[-2:] for j in si]    # and the midweeks after them
+        units = max(1, round(min(it["spd"] * 1.5, it["qty"] * 0.15)))
+        p = dict(id=iid, name=it["name"], q=it["q"], mkt=it["mkt"], minp=it["minp"], spd=round(it["spd"], 1),
+                 buy_under=round(med(last_buy)), sell_at=round(med(last_sell)), n=len(rets),
+                 won=sum(1 for x in rets if x > 0), med=round(stx.median(rets), 3), rets=[round(x, 3) for x in rets],
+                 weeks=[d for d, _, _, _ in t], units=units)
+        p["gold"] = round(p["med"] * (p["buy_under"] or it["mkt"]) * units)   # profit a week at the buy price
+        p["under"] = bool(it["mkt"] and p["buy_under"] and it["mkt"] <= p["buy_under"])
+        (paused if it["name"].lower() in avoid else picks).append(p)
+    picks.sort(key=lambda p: -p["gold"])
+    paused.sort(key=lambda p: -p["gold"])
+    wd = weekday(now)
+    phase = "buy" if wd in buy_wd else "sell" if wd in sell_wd else "hold"
+    return dict(phase=phase, buy_days=W["buy_days"], sell_days=W["sell_days"], buy_window=window(now, buy_wd),
+                sell_window=window(now, sell_wd), picks=picks[:W["show"]], paused=paused[:W["show"]],
+                signal=dict(tested=tested, forward=fwd, reverse=rev), weeks=W["weeks"],
+                rules={k: W[k] for k in ("min_trades", "min_win", "min_med", "min_last", "min_spd")})

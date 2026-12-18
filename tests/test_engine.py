@@ -345,5 +345,48 @@ class Pipeline(unittest.TestCase):
             self.assertGreaterEqual(logged[1]["t"] - logged[0]["t"], R["hold_days"] * 86400)
 
 
+
+class Weekly(unittest.TestCase):
+    """A fake 6-week history: item 1 is cheap every Sat/Sun and dear every Wed/Thu, item 2 is flat."""
+    MON = 1796342400 - 4 * 86400   # 2026-11-30 00:00 UTC, a Monday
+
+    def setUp(self):
+        self.assertEqual(engine.weekday(self.MON), 0)
+        self.days = [self.MON - 35 * 86400 + k * 86400 for k in range(43)]   # Mon Oct 26 .. Mon Dec 7 (partial)
+        cyc = {5: 60, 6: 60, 2: 100, 3: 100}
+        self.hist = {1: [[0, cyc.get(engine.weekday(d), 80) * 100, 0, 50] for d in self.days],
+                     2: [[0, 8000, 0, 50] for _ in self.days]}
+        self.rows = {i: dict(id=i, name=f"Item {i}", q=1, mkt=8000, minp=8000, qty=100, spd=20, sr=0.5) for i in (1, 2)}
+        self.W = dict(CFG["weekly"], weeks=8)
+
+    def test_weekday_and_windows(self):
+        self.assertEqual(engine.weekday(0), 3)   # 1970-01-01 was a Thursday
+        fri = self.MON + 4 * 86400 + 3600
+        self.assertEqual(engine.window(fri, [5, 6]), (self.MON + 5 * 86400, self.MON + 7 * 86400))
+        sun = self.MON + 6 * 86400 + 3600
+        self.assertEqual(engine.window(sun, [5, 6])[0], self.MON + 5 * 86400)   # open since Saturday
+
+    def test_cycling_item_is_picked_flat_item_is_not(self):
+        now = self.days[-1] + 3600   # an hour into the last (partial) day
+        out = engine.weekly_cycles(self.rows, self.hist, self.days, now, R, self.W)
+        ids = [p["id"] for p in out["picks"]]
+        self.assertEqual(ids, [1])
+        p = out["picks"][0]
+        self.assertAlmostEqual(p["med"], round(0.95 * 100 / 60 - 1, 3))
+        self.assertEqual((p["buy_under"], p["sell_at"]), (6000, 10000))
+        self.assertEqual(out["signal"]["reverse"], 0)   # selling into the weekend never pays here
+        self.assertEqual(out["phase"], "hold")          # Monday
+
+    def test_avoided_items_are_paused_not_picked(self):
+        out = engine.weekly_cycles(self.rows, self.hist, self.days, self.days[-1] + 3600, R, self.W, ["item 1"])
+        self.assertEqual(out["picks"], [])
+        self.assertEqual([p["id"] for p in out["paused"]], [1])
+
+    def test_partial_day_is_not_traded(self):
+        # Make the partial last day a crazy price: it must not change anything.
+        self.hist[1][-1] = [0, 1, 0, 50]
+        out = engine.weekly_cycles(self.rows, self.hist, self.days, self.days[-1] + 3600, R, self.W)
+        self.assertEqual(out["picks"][0]["sell_at"], 10000)
+
 if __name__ == "__main__":
     unittest.main()

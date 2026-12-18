@@ -27,6 +27,9 @@ def load_cfg(path):
     with open(path) as f:
         cfg = json.load(f)
     cfg["raid_ts"] = calendar.timegm(time.strptime(cfg["raid"]["day"], "%Y-%m-%d"))
+    w = cfg.get("weekly")
+    if w:
+        w["avoid_ts"] = calendar.timegm(time.strptime(w["avoid_until"], "%Y-%m-%d")) + DAY if w.get("avoid_until") else 0
     return cfg
 
 
@@ -86,9 +89,18 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
     caps = engine.cap_calls(rows, hist, by_name, cfg, R)
     backtest = engine.backtest(rows, hist, days, R)
     record = state.live_record(log, snaps, hist, days, rows, now, R)
+    W = cfg.get("weekly")
+    weekly = None
+    if W:
+        avoiding = now < W.get("avoid_ts", 0)
+        weekly = engine.weekly_cycles(rows, hist, days, now, R, W, W.get("avoid", []) if avoiding else ())
+        weekly.update(avoid_until=W.get("avoid_until") if avoiding else None, avoid_note=W.get("avoid_note") if avoiding else None,
+                      avoid=W.get("avoid", []) if avoiding else [])
 
     used = {c["id"] for t in tabs.values() for c in t} | {r["id"] for r in raid if r.get("id")} | {r["id"] for r in caps}
     used |= {r["id"] for r in backtest["rows"]} | {r["id"] for k in record for r in record[k]["rows"]}
+    if weekly:
+        used |= {p["id"] for p in weekly["picks"]} | {p["id"] for p in weekly["paused"]}
     series = {i: [[d[0], d[1]] if d else None for d in (hist.get(i) or [])] for i in used}
     tab_ids = {c["id"] for t in tabs.values() for c in t}
     hourly = {i: [[t, m] for t, m in snaps.hourly(i)] for i in tab_ids}
@@ -97,7 +109,7 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
                region=cfg["house"]["region"], days=days, hours=len(snaps.ts), rules=R, phase=phase,
                raid_day=cfg["raid_ts"], counts={k: len(v) for k, v in tabs.items()}, tabs=tabs, raid=raid, caps=caps,
                record=backtest, live=record["buys"], live_snipes=record["snipes"], series=series, hourly=hourly,
-               new_calls=added,
+               new_calls=added, weekly=weekly,
                source=dict(prices=source, umbral=umbral_ts, sales=sales_source, tsm=tsm_ts),
                credit="Data by Umbral Market", home="https://umbralmarket.com/forever")
     state.save_json(os.path.join(state_dir, "snapshots.json"), snaps.dump())
@@ -110,7 +122,8 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
                 hours=len(snaps.ts),
                 counts=out["counts"], new_calls=added,
                 live={k: dict(calls=v["calls"], closed=v["closed"], rate=v["rate"]) for k, v in record.items()},
-                backtest=dict(closed=backtest["closed"], rate=backtest["rate"], medret=backtest["medret"]))
+                backtest=dict(closed=backtest["closed"], rate=backtest["rate"], medret=backtest["medret"]),
+                weekly=dict(picks=len(weekly["picks"]), **weekly["signal"]) if weekly else None)
 
 
 def main(argv=None):
