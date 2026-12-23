@@ -435,6 +435,49 @@ def summarize(rows, hz, base=None, key=None, limit=80):
     return out
 
 
+def weekly_result(series, days, week, R, W):
+    """(weekend average, midweek average, return) for the trade starting on day `week`, from complete days only.
+
+    The last day of history is still changing, so it is left out. The averages are None until known.
+    """
+    buy_wd = [WEEKDAYS.index(d) for d in W["buy_days"]]
+    sell_wd = [WEEKDAYS.index(d) for d in W["sell_days"]]
+    upto = len(days) - 1
+    k = int((week - days[0]) // DAY) if days else -1
+    if k < 0 or k + len(buy_wd) > upto:
+        return None, None, None
+    b = [series[j][1] for j in range(k, k + len(buy_wd)) if j < len(series) and series[j] and series[j][1]]
+    if len(b) < len(buy_wd):
+        return None, None, None
+    buy = sum(b) / len(b)
+    t = weekly_trades(series, days, buy_wd, sell_wd, R["cut"], k, upto)
+    if not t or t[0][0] != days[k]:
+        return round(buy), None, None
+    sell = sum(series[j][1] for j in t[0][3]) / len(sell_wd)
+    return round(buy), round(sell), round(t[0][1], 3)
+
+
+def weekly_backtest(rows, hist, days, R, W):
+    """The weekly picks rebuilt for each past weekend, using only the daily history before it.
+
+    Sales figures and the price floor are today's, since history does not keep them, and the skip list is
+    not applied. Results come from the same averages the weekly test uses.
+    """
+    first = WEEKDAYS.index(W["buy_days"][0])
+    out = []
+    for k, day in enumerate(days):
+        if weekday(day) != first or k + len(W["buy_days"]) > len(days) - 1:
+            continue
+        past = {i: s[:k] for i, s in hist.items()}
+        for p in weekly_cycles(rows, past, days[:k], day, R, W)["picks"]:
+            buy, sell, ret = weekly_result(hist[p["id"]], days, day, R, W)
+            if buy is None:
+                continue
+            out.append(dict(id=p["id"], name=p["name"], q=p["q"], day=day, buy=buy, exit=sell, ret=ret,
+                            res="open" if ret is None else "win" if ret > 0 else "loss"))
+    return summarize(out, 0, key=lambda r: (-r["day"], -(r["ret"] or 0)), limit=R["record_rows"])
+
+
 # Weekly cycle -----------------------------------------------------------------------------------
 # Daily history is in UTC days. A UTC day runs 7 pm to 7 pm US Eastern (8 pm in summer), so the
 # default Sat+Sun buy window is Friday evening to Sunday evening Eastern, and Wed+Thu sell is

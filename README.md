@@ -14,7 +14,7 @@ Auction house calls for **WoW Forever, US PvP Horde**. Every hour it reads the w
 | Raid week | Consumable materials for the Dec 9 raids, with a call for each. |
 | Capped | Items the Mister Graphed vendor sells at a fixed price, so the cap is the ceiling. |
 | My bag | What you bought, with a sell call for each. Saved in your browser only. |
-| Track record | Every call the site has made, scored 3 days later, with buys and snipes scored separately. Plus a backtest of the buy rule. |
+| Track record | Every call the site has made, scored 3 days later, with buys and snipes scored separately. Weekly picks are saved and scored too. Plus backtests of the buy rule and the weekly picks. |
 
 Every tab has **Copy as TSM group**, so you can paste the list into a TSM Shopping scan in game.
 

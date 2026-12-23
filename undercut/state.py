@@ -7,13 +7,15 @@ state/listings.json   this hour's Blizzard listings for those items, to count wh
                       {"ts": t, "items": {"id": {"mkt": m, "l": {auction id: [unit price, qty, about to expire]}}}}
 state/calls.json      every snipe and buy call the engine has made, for the live track record:
                       {"calls": [{id, name, q, kind, t, price, v, exit (once scored)}, ...]}
+state/weekly.json     the weekly picks as first shown in each buy window, for their own track record:
+                      {"calls": [{id, name, q, day, under, sell_at, buy, exit, ret (once scored)}, ...]}
 
 The GitHub workflow keeps the state folder on the `data` branch (one commit, force-pushed).
 """
 import json
 import os
 
-from .engine import DAY, HOUR, summarize
+from .engine import DAY, HOUR, summarize, weekly_result
 
 
 def load_json(path, default):
@@ -151,3 +153,33 @@ def live_record(log, snaps, hist, days, rows, now, R):
     newest = lambda r: -r["t"]
     return dict(buys=summarize([r for r in out if r["kind"] != "snipe"], hz, key=newest, limit=R["record_rows"]),
                 snipes=summarize([r for r in out if r["kind"] == "snipe"], hz, key=newest, limit=R["record_rows"]))
+
+
+def log_weekly(log, weekly, now, R):
+    """Save the weekly picks once per buy window, as first shown. Returns how many were added."""
+    day = weekly["buy_window"][0]
+    keep = now - R["keep_call_days"] * DAY
+    log[:] = [c for c in log if c["day"] >= keep]
+    if weekly["phase"] != "buy" or any(c["day"] == day for c in log):
+        return 0
+    log.extend(dict(id=p["id"], name=p["name"], q=p["q"], day=day, under=p["buy_under"], sell_at=p["sell_at"])
+               for p in weekly["picks"])
+    return len(weekly["picks"])
+
+
+def weekly_record(log, hist, days, R, W):
+    """Score the saved weekly picks: weekend average against midweek average, after the cut.
+
+    A result is saved on the pick the first time both are known, so it never changes afterwards.
+    """
+    out = []
+    for c in log:
+        row = dict(c)
+        if "ret" not in c:
+            buy, sell, ret = weekly_result(hist.get(c["id"]) or [], days, c["day"], R, W)
+            if ret is not None:
+                c.update(buy=buy, exit=sell, ret=ret)
+            row.update(buy=buy, exit=sell, ret=ret)
+        row["res"] = "open" if row["ret"] is None else "win" if row["ret"] > 0 else "loss"
+        out.append(row)
+    return summarize(out, 0, key=lambda r: (-r["day"], -(r["ret"] or 0)), limit=R["record_rows"])

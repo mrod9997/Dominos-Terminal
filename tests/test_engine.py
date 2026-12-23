@@ -423,5 +423,44 @@ class Weekly(unittest.TestCase):
         out = engine.weekly_cycles(self.rows, self.hist, self.days, self.days[-1] + 3600, R, self.W)
         self.assertEqual(out["picks"][0]["sell_at"], 10000)
 
+
+class WeeklyRecord(unittest.TestCase):
+    R = dict(cut=0.95, keep_call_days=45, record_rows=100)
+    W = dict(buy_days=["Sat", "Sun"], sell_days=["Wed", "Thu"])
+    sat = 1796428800   # 2026-12-05 00:00 UTC, a Saturday
+
+    def setUp(self):
+        self.days = [self.sat + k * DAY for k in range(8)]
+        price = [100, 100, 0, 0, 200, 200, 0, 0]     # Sat Sun . . Wed Thu . .
+        self.hist = {1: [[0, m or 150, 0, 5] for m in price]}
+
+    def weekly(self, phase="buy"):
+        return dict(phase=phase, buy_window=(self.sat, self.sat + 2 * DAY),
+                    picks=[dict(id=1, name="x", q=1, buy_under=110, sell_at=190)])
+
+    def test_picks_saved_once_per_buy_window(self):
+        log = []
+        self.assertEqual(state.log_weekly(log, self.weekly("hold"), self.sat, self.R), 0)
+        self.assertEqual(state.log_weekly(log, self.weekly(), self.sat, self.R), 1)
+        self.assertEqual(state.log_weekly(log, self.weekly(), self.sat + HOUR, self.R), 0)
+        self.assertEqual(len(log), 1)
+
+    def test_open_until_sell_days_are_over(self):
+        log = []
+        state.log_weekly(log, self.weekly(), self.sat, self.R)
+        row = state.weekly_record(log, self.hist, self.days[:6], self.R, self.W)["rows"][0]
+        self.assertEqual((row["res"], row["buy"]), ("open", 100))
+        self.assertNotIn("ret", log[0])
+
+    def test_scored_once_and_kept(self):
+        log = []
+        state.log_weekly(log, self.weekly(), self.sat, self.R)
+        row = state.weekly_record(log, self.hist, self.days, self.R, self.W)["rows"][0]
+        self.assertEqual((row["buy"], row["exit"], row["ret"], row["res"]), (100, 200, 0.9, "win"))
+        again = state.weekly_record(log, {}, [], self.R, self.W)["rows"][0]
+        self.assertEqual(again["ret"], 0.9)
+
+
+
 if __name__ == "__main__":
     unittest.main()
