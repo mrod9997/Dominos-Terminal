@@ -348,7 +348,7 @@ class Pipeline(unittest.TestCase):
 
 
 class Scoring(unittest.TestCase):
-    R = dict(hold_days=3, cut=0.95, exit_slack_hours=3)
+    R = dict(hold_days=3, cut=0.95, exit_slack_hours=3, record_rows=100)
     days = [k * DAY for k in range(6)]
     hist = {1: [[0, 100 + k, 0, 5] for k in range(6)]}
 

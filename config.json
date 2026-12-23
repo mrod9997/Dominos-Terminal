@@ -22,6 +22,7 @@
     "min_days": 5,
     "hold_days": 3,
     "exit_slack_hours": 3,
+    "record_rows": 5000,
     "call_cooldown_hours": 24,
     "keep_hours": 72,
     "keep_call_days": 45,

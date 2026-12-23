@@ -149,5 +149,5 @@ def live_record(log, snaps, hist, days, rows, now, R):
         out.append(dict(c, exit=exit_, ret=ret, now_ret=now_ret,
                         res="open" if ret is None else "win" if ret > 0 else "loss"))
     newest = lambda r: -r["t"]
-    return dict(buys=summarize([r for r in out if r["kind"] != "snipe"], hz, key=newest),
-                snipes=summarize([r for r in out if r["kind"] == "snipe"], hz, key=newest))
+    return dict(buys=summarize([r for r in out if r["kind"] != "snipe"], hz, key=newest, limit=R["record_rows"]),
+                snipes=summarize([r for r in out if r["kind"] == "snipe"], hz, key=newest, limit=R["record_rows"]))
