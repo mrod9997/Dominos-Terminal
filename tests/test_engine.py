@@ -12,6 +12,7 @@ from unittest import mock
 
 from undercut import __main__ as cli, engine, state
 from undercut.__main__ import load_cfg, run
+from undercut.engine import DAY, HOUR
 
 HERE = os.path.dirname(__file__)
 ROOT = os.path.dirname(HERE)
@@ -344,6 +345,40 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(len(logged), 2)
             self.assertGreaterEqual(logged[1]["t"] - logged[0]["t"], R["hold_days"] * 86400)
 
+
+
+class Scoring(unittest.TestCase):
+    R = dict(hold_days=3, cut=0.95, exit_slack_hours=3)
+    days = [k * DAY for k in range(6)]
+    hist = {1: [[0, 100 + k, 0, 5] for k in range(6)]}
+
+    def score(self, log, scans, now, days=None):
+        snaps = state.Snapshots({"ts": [t for t, _ in scans], "items": {"1": [[m, m, 5] for _, m in scans]}})
+        n = len(days or self.days)
+        return state.live_record(log, snaps, {1: self.hist[1][:n]}, self.days[:n], {}, now, self.R)["buys"]["rows"][0]
+
+    def call(self):
+        return [dict(id=1, name="x", q=1, kind="buy", t=HOUR, price=50, v=200)]
+
+    def test_hourly_scan_near_exit_wins(self):
+        row = self.score(self.call(), [(3 * DAY + 2 * HOUR, 999)], 4 * DAY)
+        self.assertEqual(row["exit"], 999)
+
+    def test_much_later_scan_is_not_used(self):
+        row = self.score(self.call(), [(4 * DAY, 999)], 5 * DAY)
+        self.assertEqual(row["exit"], 103)
+
+    def test_unfinished_day_stays_open(self):
+        log = self.call()
+        row = self.score(log, [], 3 * DAY + 5 * HOUR, days=self.days[:4])
+        self.assertEqual((row["res"], row["exit"]), ("open", None))
+        self.assertNotIn("exit", log[0])
+
+    def test_result_is_saved_and_does_not_change(self):
+        log = self.call()
+        self.score(log, [(3 * DAY + HOUR, 999)], 4 * DAY)
+        row = self.score(log, [(8 * DAY, 1)], 9 * DAY)
+        self.assertEqual((log[0]["exit"], row["exit"]), (999, 999))
 
 
 class Weekly(unittest.TestCase):
