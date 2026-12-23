@@ -6,7 +6,7 @@ state/snapshots.json  the last `keep_hours` of hourly scans for liquid items:
 state/listings.json   this hour's Blizzard listings for those items, to count what sold by the next scan:
                       {"ts": t, "items": {"id": {"mkt": m, "l": {auction id: [unit price, qty, about to expire]}}}}
 state/calls.json      every snipe and buy call the engine has made, for the live track record:
-                      {"calls": [{id, name, q, kind, t, price, v}, ...]}
+                      {"calls": [{id, name, q, kind, t, price, v, exit (once scored)}, ...]}
 
 The GitHub workflow keeps the state folder on the `data` branch (one commit, force-pushed).
 """
@@ -72,13 +72,13 @@ class Snapshots:
             return []
         return [(t, c[1]) for t, c in zip(self.ts, col) if c]
 
-    def mkt_at(self, iid, t):
-        """Market value at the first scan at or after t, or None."""
+    def mkt_at(self, iid, t, slack):
+        """Market value at the first scan from t to `slack` seconds after it, or None."""
         col = self.items.get(iid)
         if not col:
             return None
         for x, c in zip(self.ts, col):
-            if x >= t and c:
+            if t <= x <= t + slack and c and c[1]:
                 return c[1]
         return None
 
@@ -121,6 +121,10 @@ def log_calls(log, tabs, now, R):
 def live_record(log, snaps, hist, days, rows, now, R):
     """Score every logged call: bought at the call price, sold `hold_days` later at market value, after the cut.
 
+    The exit price is an hourly scan within `exit_slack_hours` of the exit time, else that day's history once the
+    day is over. It is saved on the call in `log`, so a result never changes after it is first scored. A call with
+    neither price stays open.
+
     Returns dict(buys=..., snipes=...), scored separately: a snipe is one listing seen at the hourly scan that
     someone else may buy first, so its record is a best case and must not inflate the buy rule's.
     """
@@ -128,14 +132,17 @@ def live_record(log, snaps, hist, days, rows, now, R):
     out = []
     for c in log:
         t_exit = c["t"] + hz * DAY
-        exit_ = None
-        if t_exit <= now:
-            exit_ = snaps.mkt_at(c["id"], t_exit)
-            if exit_ is None and days:
+        exit_ = c.get("exit")
+        if not exit_ and t_exit <= now:
+            exit_ = snaps.mkt_at(c["id"], t_exit, R["exit_slack_hours"] * HOUR)
+            if not exit_ and days:
                 s = hist.get(c["id"]) or []
                 di = int((t_exit - days[0]) // DAY)
-                if 0 <= di < len(s) and s[di]:
+                # the last day in history is still changing, so only an earlier one is final
+                if 0 <= di < min(len(s), len(days) - 1) and s[di]:
                     exit_ = s[di][1]
+            if exit_:
+                c["exit"] = exit_
         cur = rows.get(c["id"])
         ret = round(cut * exit_ / c["price"] - 1, 3) if exit_ and c["price"] else None
         now_ret = round(cut * cur["mkt"] / c["price"] - 1, 3) if cur and cur["mkt"] and c["price"] else None
