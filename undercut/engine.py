@@ -387,7 +387,7 @@ def backtest(rows, hist, days, R, span=None):
             ret = round(cut * fut[1] / mkt - 1, 3) if fut and fut[1] else None
             bt.append(dict(id=iid, name=it["name"], q=it["q"], day=days[D], buy=mkt, exit=fut[1] if fut else None,
                            ret=ret, res="open" if ret is None else "win" if ret > 0 else "loss"))
-    return summarize(bt, hz, base, key=lambda r: (-r["day"], -(r["ret"] or 0)))
+    return summarize(bt, hz, base, key=lambda r: (-r["day"], -(r["ret"] or 0)), limit=R["record_rows"])
 
 
 def tune(rows, hist, days, R, grid, split=0.6, min_trades=8):

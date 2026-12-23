@@ -98,7 +98,6 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
                       avoid=W.get("avoid", []) if avoiding else [])
 
     used = {c["id"] for t in tabs.values() for c in t} | {r["id"] for r in raid if r.get("id")} | {r["id"] for r in caps}
-    used |= {r["id"] for r in backtest["rows"]} | {r["id"] for k in record for r in record[k]["rows"]}
     if weekly:
         used |= {p["id"] for p in weekly["picks"]} | {p["id"] for p in weekly["paused"]}
     series = {i: [[d[0], d[1]] if d else None for d in (hist.get(i) or [])] for i in used}
