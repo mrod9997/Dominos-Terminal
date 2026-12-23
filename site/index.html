@@ -188,9 +188,9 @@ function recordView(){const none={rows:[],calls:0,closed:0},L=D.live||none,S=D.l
  return head('Track record',`Every call this page has made, scored as if you bought at the call price and sold ${hd} days later at market value, after the cut. Buys and snipes are scored separately. Weekly picks are scored on their weekend and midweek average prices.`)+
  `<div class="filter" role="group" aria-label="Which calls to list">${[['all','All'],['closed','Closed'],['open','Open']].map(([k,l])=>`<button class="btn sm" data-only="${k}" aria-pressed="${only===k}">${l}</button>`).join('')}</div>`+
  section('buy','Buy calls','The whole cheap end was under value, so these could be bought at the call price.',L,'buy calls',true,'No buy calls logged yet. Each hourly scan adds its new buys here.')+
+ section('weekly','Weekly calls','The weekly picks as first shown in each buy window.',D.weekly_live||none,'weekly calls',true,'No weekend picks saved yet. They appear after the next buy window opens.',true)+
  section('snipe','Snipe calls','One cheap listing, seen at the hourly scan. Someone else may have bought it first, so these results are a best case.',S,'snipe calls',true,'No snipe calls logged yet.')+
  section('backtest','Backtest',"The buy rule replayed on every day of the house's history, using only what was known that day.",B,'calls',false,'')+
- section('weekly','Weekly calls','The weekly picks as first shown in each buy window.',D.weekly_live||none,'weekly calls',true,'No weekend picks saved yet. They appear after the next buy window opens.',true)+
  section('weeklybt','Weekly backtest',"Picks rebuilt for past weekends from earlier daily history. It uses today's sales figures and ignores the skip list, so treat it as a rough guide.",D.weekly_record||none,'picks',false,'Not enough history to rebuild any picks yet.',true)}
 
 function render(){if(!D)return;const C=D.counts||{};
