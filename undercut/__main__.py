@@ -90,12 +90,18 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
     backtest = engine.backtest(rows, hist, days, R)
     record = state.live_record(log, snaps, hist, days, rows, now, R)
     W = cfg.get("weekly")
-    weekly = None
+    weekly = weekly_live = weekly_bt = None
     if W:
         avoiding = now < W.get("avoid_ts", 0)
         weekly = engine.weekly_cycles(rows, hist, days, now, R, W, W.get("avoid", []) if avoiding else ())
         weekly.update(avoid_until=W.get("avoid_until") if avoiding else None, avoid_note=W.get("avoid_note") if avoiding else None,
                       avoid=W.get("avoid", []) if avoiding else [])
+        wlog = state.load_json(os.path.join(state_dir, "weekly.json"), {"calls": []})["calls"]
+        if new_scan:
+            state.log_weekly(wlog, weekly, now, R)
+        weekly_live = state.weekly_record(wlog, hist, days, R, W)
+        weekly_bt = engine.weekly_backtest(rows, hist, days, R, W)
+        state.save_json(os.path.join(state_dir, "weekly.json"), {"calls": wlog})
 
     used = {c["id"] for t in tabs.values() for c in t} | {r["id"] for r in raid if r.get("id")} | {r["id"] for r in caps}
     if weekly:
@@ -108,7 +114,7 @@ def run(cfg, items, history, state_dir, out_path, live=None, sales=None):
                region=cfg["house"]["region"], days=days, hours=len(snaps.ts), rules=R, phase=phase,
                raid_day=cfg["raid_ts"], counts={k: len(v) for k, v in tabs.items()}, tabs=tabs, raid=raid, caps=caps,
                record=backtest, live=record["buys"], live_snipes=record["snipes"], series=series, hourly=hourly,
-               new_calls=added, weekly=weekly,
+               new_calls=added, weekly=weekly, weekly_live=weekly_live, weekly_record=weekly_bt,
                source=dict(prices=source, umbral=umbral_ts, sales=sales_source, tsm=tsm_ts),
                credit="Data by Umbral Market", home="https://umbralmarket.com/forever")
     state.save_json(os.path.join(state_dir, "snapshots.json"), snaps.dump())
