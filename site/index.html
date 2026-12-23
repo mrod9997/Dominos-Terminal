@@ -63,7 +63,7 @@ td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}.num{t
 .empty{padding:36px;border:1px dashed var(--line);border-radius:12px;text-align:center;color:var(--mute)}
 form.add{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}form.add input{min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px}
 #bName{flex:2 1 220px}#bQty,#bCost{flex:1 1 100px}
-.rec{margin-top:32px}.fold{border:0;background:none;padding:0;min-height:44px;cursor:pointer;font:inherit}.fold::before{content:'\25B8';display:inline-block;width:1em;color:var(--mute)}.fold[aria-expanded=true]::before{content:'\25BE'}.rec>p{margin:4px 0 12px}.more{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}.more p{margin:0}
+.filter{display:flex;gap:8px}.filter [aria-pressed=true]{background:var(--gold);color:var(--bg);border-color:var(--gold)}.rec{margin-top:32px}.fold{border:0;background:none;padding:0;min-height:44px;cursor:pointer;font:inherit}.fold::before{content:'\25B8';display:inline-block;width:1em;color:var(--mute)}.fold[aria-expanded=true]::before{content:'\25BE'}.rec>p{margin:4px 0 12px}.more{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px}.more p{margin:0}
 .stats{display:flex;flex-wrap:wrap;gap:28px;margin:4px 0 16px}.stats b{display:block;font-size:24px;font-weight:500}
 </style>
 <main class="band"><div class="wrap">
@@ -104,7 +104,7 @@ const lsGet=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return n
 const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 const TABS=[["snipes","Snipes"],["buys","Buys"],["waiting","Waiting"],["sells","Sells"],["weekly","Weekly"],["raid","Raid week"],["caps","Capped"],["bag","My bag"],["record","Track record"]];
 const PAGE=50,STEP=100;
-let shown={},folded=lsGet('undercut.folded')||{},D=null,tab='buys',hashTab=false,bag=lsGet('undercut.bag')||[];
+let shown={},folded=lsGet('undercut.folded')||{},only=lsGet('undercut.recordOnly')||'all',D=null,tab='buys',hashTab=false,bag=lsGet('undercut.bag')||[];
 
 function coin(c){if(!(c>0))return '<span class="mute">none</span>';c=Math.round(c);const g=Math.floor(c/1e4),s=Math.floor(c%1e4/100),k=c%100;
  if(g>=10)return `${g.toLocaleString()}<span class="g">g</span> ${s}<span class="s">s</span>`;
@@ -178,12 +178,13 @@ function recTable(rows,live){const dd=t=>new Date(num(t)*1000).toLocaleDateStrin
 function stats(R,label){return `<div class="stats"><div><b>${R.rate==null?'n/a':Math.round(R.rate*100)+'%'}</b><span class="mute">of ${num(R.closed)} closed ${label} made money</span></div><div><b>${R.medret==null?'n/a':pct(R.medret)}</b><span class="mute">median return</span></div>${R.base_med!=null?`<div><b>${pct(R.base_med)}</b><span class="mute">median for any liquid item, same ${num(R.hold_days)} days</span></div>`:`<div><b>${num(R.calls)-num(R.closed)}</b><span class="mute">still open</span></div>`}</div>`}
 function recordView(){const none={rows:[],calls:0,closed:0},L=D.live||none,S=D.live_snipes||none,B=D.record,hd=num(B.hold_days);
  const th=live=>`<thead><tr><th>Item</th><th class="num">${live?'Called at':'Bought at'}</th><th class="num">${hd} days later</th><th class="num">Return</th><th>Result</th></tr></thead>`;
- const section=(key,title,sub,R,label,live,empty)=>{const open=!folded[key],n=shown[key]||PAGE,total=R.rows.length;
+ const section=(key,title,sub,R,label,live,empty)=>{const open=!folded[key],n=shown[key]||PAGE,list=R.rows.filter(r=>only==='all'||(r.res==='open')===(only==='open')),total=list.length;
   const more=total>n?`<button class="btn" data-more="${key}">Show more</button>`:'';
-  const count=total?`<p class="mute">Showing ${Math.min(n,total)} of ${total}${num(R.calls)>total?` newest (${num(R.calls)} in all)`:''}</p>`:'';
+  const count=total?`<p class="mute">Showing ${Math.min(n,total)} of ${total}${num(R.calls)>R.rows.length?` newest (${num(R.calls)} in all)`:''}</p>`:'';
   return `<section class="rec"><h2><button class="fold" data-fold="${key}" aria-expanded="${open}">${title}</button></h2>`+
-   (open?`<p class="mute">${sub}</p>`+stats(R,label)+(total?`<div class="scroll"><table class="stack">${th(live)}<tbody>${recTable(R.rows.slice(0,n),live)}</tbody></table></div><div class="more">${more}${count}</div>`:(empty?`<div class="empty">${empty}</div>`:'')):'')+`</section>`};
+   (open?`<p class="mute">${sub}</p>`+stats(R,label)+(total?`<div class="scroll"><table class="stack">${th(live)}<tbody>${recTable(list.slice(0,n),live)}</tbody></table></div><div class="more">${more}${count}</div>`:`<div class="empty">${R.rows.length?`No ${only} calls here.`:empty||'No calls yet.'}</div>`):'')+`</section>`};
  return head('Track record',`Every call this page has made, scored as if you bought at the call price and sold ${hd} days later at market value, after the cut. Buys and snipes are scored separately.`)+
+ `<div class="filter" role="group" aria-label="Which calls to list">${[['all','All'],['closed','Closed'],['open','Open']].map(([k,l])=>`<button class="btn sm" data-only="${k}" aria-pressed="${only===k}">${l}</button>`).join('')}</div>`+
  section('buy','Buy calls','The whole cheap end was under value, so these could be bought at the call price.',L,'buy calls',true,'No buy calls logged yet. Each hourly scan adds its new buys here.')+
  section('snipe','Snipe calls','One cheap listing, seen at the hourly scan. Someone else may have bought it first, so these results are a best case.',S,'snipe calls',true,'No snipe calls logged yet.')+
  section('backtest','Backtest',"The buy rule replayed on every day of the house's history, using only what was known that day.",B,'calls',false,'')}
@@ -209,6 +210,7 @@ document.addEventListener('click',async e=>{const t=e.target.closest('button');i
  if(t.dataset.tab){tab=t.dataset.tab;if(location.hash!=='#'+tab)location.hash=tab;render();return}
  if(t.dataset.more){const k=t.dataset.more;shown[k]=(shown[k]||PAGE)+STEP;render();return}
  if(t.dataset.fold){const k=t.dataset.fold;folded[k]=!folded[k];lsSet('undercut.folded',folded);render();$(`[data-fold="${k}"]`).focus();return}
+ if(t.dataset.only){only=t.dataset.only;shown={};lsSet('undercut.recordOnly',only);render();$(`[data-only="${only}"]`).focus();return}
  if(t.dataset.copy){const s=t.dataset.copy;try{await navigator.clipboard.writeText(s);t.textContent='Copied'}catch(x){t.outerHTML=`<input readonly value="${esc(s)}" style="min-height:44px;width:min(100%,360px)">`}return}
  if(t.dataset.add){const id=num(t.dataset.add);if(!bag.some(x=>num(x.id)===id)){bag.push({id,name:t.dataset.name,qty:1,cost:num(t.dataset.cost)});lsSet('undercut.bag',bag)}t.textContent='In bag';t.disabled=true;return}
  if(t.dataset.del){bag.splice(num(t.dataset.del),1);lsSet('undercut.bag',bag);render()}});
